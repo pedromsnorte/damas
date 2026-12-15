@@ -2,13 +2,13 @@
 <html lang="pt-PT">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Treinador de Damas</title>
-<meta name="claude:search" content="Treinador de damas que usa a câmara do telemóvel em vídeo para ler o tabuleiro, sugerir a melhor jogada com uma seta e estimar a probabilidade de ganhar. Inclui detetor de jogadas inválidas e tabuleiro tocável para corrigir ou jogar à mão.">
+<meta name="claude:search" content="Treinador de damas que usa a câmara do telemóvel em vídeo para ler o tabuleiro, sugerir a melhor jogada com uma seta e estimar a probabilidade de ganhar. Modo de jogo em ecrã inteiro com seguimento dos cantos, detetor de jogadas inválidas e tabuleiro tocável para corrigir ou jogar à mão.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0e1014;--panel:#171a21;--line:#2a2f3a;--ink:#f2f0ea;--mute:#9aa1ad;--acc:#3aa0ff;--bad:#ff4d4d;--ok:#4cd08a;--sq1:#e8d6b0;--sq2:#8a5a35}
+:root{color-scheme:dark;--bg:#0e1014;--panel:#171a21;--line:#2a2f3a;--ink:#f2f0ea;--mute:#9aa1ad;--acc:#3aa0ff;--bad:#ff4d4d;--sq1:#e8d6b0;--sq2:#8a5a35}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
 main{max-width:720px;margin:0 auto;padding:12px 14px 40px}
@@ -18,47 +18,67 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#04121f}
 button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .mute{color:var(--mute);font-size:14px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0}
+.seg button.on{background:var(--ink);color:var(--bg)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<main>
-<h1>Treinador de Damas</h1>
 
 <style>
-#setup{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
-#setup ol{margin:0;padding-left:20px}
-#setup li{margin:0 0 12px}
-#setup li.done{color:var(--mute)}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.seg button{border:0;border-radius:0}
-.seg button.on{background:var(--ink);color:var(--bg)}
+#game{position:fixed;inset:0;background:#000;display:none;z-index:5;height:100dvh}
+body.game{overflow:hidden}
+body.game #game{display:block}
+#disp{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#hudTop{position:absolute;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 22px;display:flex;gap:12px;align-items:center;background:linear-gradient(rgba(0,0,0,.75),rgba(0,0,0,0));pointer-events:none}
+#hudTop>*{pointer-events:auto}
+#hPct{font:800 36px/1 Archivo,sans-serif}
+#hMid{flex:1}
+#hTurn{font-size:14px;color:#dfe3ea}
+#hBar{height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden;margin-top:5px}
+#hBar i{display:block;height:100%;width:50%;background:var(--acc)}
+#hBot{position:absolute;left:0;right:0;bottom:0;padding:28px 12px calc(env(safe-area-inset-bottom) + 10px);background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.8))}
+#hSug{font:800 26px/1.1 Archivo,sans-serif}
+#live{font-size:14px;color:#dfe3ea;margin:4px 0 8px}
+#hBtns button{background:rgba(23,26,33,.85)}
+#hBtns button.pri{background:var(--acc)}
+body.game #alert{position:absolute;top:calc(env(safe-area-inset-top) + 66px);left:10px;right:10px;z-index:7;margin:0}
 </style>
+<section id="game">
+<canvas id="disp"></canvas>
+<div id="hudTop"><div id="hPct">50%</div><div id="hMid"><div id="hTurn">Vez: —</div><div id="hBar"><i></i></div></div><button id="hMenu">Menu</button></div>
+<div id="hBot"><div id="hSug">—</div><div id="live">—</div><div class="row" id="hBtns"></div></div>
+</section>
+<video id="vid" playsinline muted autoplay style="display:none"></video>
+
+<style>
+body.game main{position:fixed;left:0;right:0;bottom:0;max-width:none;max-height:88dvh;overflow:auto;background:var(--bg);border-radius:16px 16px 0 0;z-index:8;transform:translateY(105%);transition:transform .25s;padding-bottom:calc(env(safe-area-inset-bottom) + 24px);box-shadow:0 -10px 40px rgba(0,0,0,.6)}
+body.sheet main{transform:none}
+#sheetTop{display:none;justify-content:space-between;align-items:center;margin-bottom:8px}
+body.game #sheetTop{display:flex}
+body.game h1,body.game #setup{display:none}
+#setup{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+#setup ol{margin:0 0 10px;padding-left:20px}
+#setup li{margin:0 0 8px}
+</style>
+<main>
+<div id="sheetTop"><b>Menu</b><button id="bClose">Fechar</button></div>
+<h1>Treinador de Damas</h1>
 <section id="setup">
 <ol>
-<li id="s1"><b>Liga a câmara.</b> Pousa o telemóvel onde der para ver o tabuleiro inteiro, de qualquer ângulo, com boa luz.<div class="row" style="margin-top:6px"><button class="pri" id="bCam">Ligar câmara</button></div></li>
-<li id="s2"><b>Marca os 4 cantos da zona das casas</b> (onde acaba a última casa, <u>não</u> a moldura do tabuleiro), tocando no vídeo por esta ordem:<br><span class="mute">1 — teu lado, à esquerda · 2 — teu lado, à direita · 3 — lado do pai, à direita · 4 — lado do pai, à esquerda. Arrasta para afinar: aparece uma lupa e o canto mexe-se devagar para acertares ao pormenor. As linhas brancas devem cair em cima das linhas entre as casas.</span></li>
-<li id="s3"><b>Monta a posição inicial e carrega em começar.</b> As tuas peças do teu lado. Durante o jogo, tira a mão de cima do tabuleiro depois de jogar.<div class="row" style="margin-top:6px"><span class="mute">Começa:</span><span class="seg"><button id="fMe" class="on">Eu</button><button id="fDad">Pai</button></span><button class="pri" id="bCal">Começar</button></div></li>
+<li>Pousa ou segura o telemóvel de forma a ver o tabuleiro inteiro, de qualquer ângulo, com boa luz.</li>
+<li>Marca os 4 cantos da zona das casas (onde acaba a última casa, não a moldura). Depois a página segue o tabuleiro sozinha, mesmo com a mão a tremer.</li>
+<li>Monta a posição inicial e carrega em Começar.</li>
 </ol>
-<p class="mute" style="margin:0">Sem câmara também dá: joga tocando no tabuleiro de baixo.</p>
+<button class="pri" id="bCam">Ligar câmara</button>
+<p class="mute" style="margin:10px 0 0">Sem câmara também dá: joga tocando no tabuleiro de baixo.</p>
 </section>
-
-<style>
-#stage{position:relative;border-radius:14px;overflow:hidden;background:#000;display:none;margin-bottom:12px}
-#disp{display:block;width:100%;height:auto;touch-action:none}
-#live{position:absolute;left:8px;right:8px;bottom:8px;background:rgba(0,0,0,.65);padding:6px 10px;border-radius:8px;font-size:14px}
-</style>
-<section id="stage"><canvas id="disp"></canvas><div id="live">À espera dos cantos…</div></section>
-<video id="vid" playsinline muted autoplay style="display:none"></video>
 
 <style>
 #alert{display:none;background:#3a0f12;border:2px solid var(--bad);border-radius:14px;padding:12px 14px;margin-bottom:12px}
 #alert h2{margin:0 0 4px;font-size:20px;color:#ffb3b3}
 #alert p{margin:0 0 8px}
-</style>
-<section id="alert" role="alert"></section>
-
-<style>
 #card{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 #pct{font-size:48px;font-weight:800;line-height:1}
 #bar{height:8px;border-radius:4px;background:#2a2f3a;overflow:hidden;margin:8px 0}
@@ -67,6 +87,7 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 #spark{width:100%;height:56px;display:block}
 @media(max-width:480px){#card{grid-template-columns:minmax(0,1fr)}}
 </style>
+<section id="alert" role="alert"></section>
 <section id="card">
 <div><div class="mute">Hipótese de ganhares</div><div id="pct">50%</div><div id="bar"><i style="width:50%"></i></div><svg id="spark" preserveAspectRatio="none"></svg></div>
 <div><div class="mute" id="turn">Vez: —</div><div id="sug">—</div><div class="mute" id="dep"></div></div>
@@ -93,11 +114,9 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 <button id="bUndo">Desfazer</button>
 <button id="bMode">Modo: mover</button>
 <button id="bTurn" style="display:none">Trocar vez</button>
-<button id="bPause" style="display:none">Pausar câmara</button>
-<button id="bCorners" style="display:none">Refazer cantos</button>
 <button id="bNew">Novo jogo</button>
 </div>
-<div class="row" id="sensRow" style="display:none;margin-top:10px"><label for="sens" class="mute">Sensibilidade da câmara</label><input id="sens" type="range" min="1" max="10" value="5" style="flex:1"></div>
+<div class="row" id="sensRow" style="display:none;margin-top:12px"><label for="sens" class="mute">Sensibilidade da câmara</label><input id="sens" type="range" min="1" max="10" value="5" style="flex:1"></div>
 <p class="mute">Modo mover: toca na peça e depois no destino. Modo editar: cada toque muda a casa (vazia → tua → tua dama → do pai → dama do pai). A percentagem é uma estimativa do motor, não uma probabilidade exata.</p>
 </section>
 </main>
@@ -186,21 +205,20 @@ onmessage=e=>{
   postMessage({id,best,score,depth});
 };
 </script>
-
 <script>
 {
 const $=id=>document.getElementById(id);
 const SRC=$('rules').textContent;
 const R=new Function(SRC+';return {gen,apply,occ,evaluate}')();
 const worker=new Worker(URL.createObjectURL(new Blob([SRC+$('eng').textContent],{type:'text/javascript'})));
-const COLS='abcdefgh',STABLE=5;
-const S={b:null,turn:1,first:1,P:0,hist:[],probs:[],moves:[],best:null,depth:0,sel:-1,mode:'move',corners:[],H:null,cal:null,obs:null,lastF:null,alert:null,camOn:false,paused:false,over:null,reqId:0,stab:0,lastKey:'',pend:null,live:'',ref:null,needRef:false,prevF:null,changed:null,sens:5};
+const COLS='abcdefgh',STABLE=6;
+const S={b:null,turn:1,first:1,P:0,hist:[],probs:[],moves:[],best:null,depth:0,sel:-1,mode:'move',corners:[],H:null,cal:null,alert:null,camOn:false,paused:false,over:null,reqId:0,stab:0,pend:null,live:'',ref:null,needRef:false,prevF:null,lastF:null,changed:null,sens:5,lost:false,camMove:0,needTpl:false};
 
 function initial(P){const b=new Int8Array(64);for(let i=0;i<64;i++){const r=i>>3,c=i&7;if((r+c)%2!==P)continue;if(r<3)b[i]=1;else if(r>4)b[i]=-1}return b}
 const sq=i=>COLS[i&7]+((i>>3)+1);
 const mtxt=m=>m.caps.length?m.path.map(sq).join('×'):sq(m.from)+'→'+sq(m.to);
-const same=(a,b)=>{for(let i=0;i<64;i++)if(a[i]!==b[i])return false;return true};
 const who=s=>s===1?'Tu':'O pai';
+const playable=i=>(((i>>3)+(i&7))&1)===S.P;
 
 function newGame(){S.b=initial(S.P);S.turn=S.first;S.hist=[];S.probs=[];S.moves=[];S.alert=null;S.over=null;S.sel=-1;S.pend=null;afterChange()}
 function afterChange(){
@@ -213,14 +231,15 @@ worker.onmessage=e=>{const d=e.data;if(d.id!==S.reqId)return;
   S.probs[S.moves.length]=Math.abs(my)>9000?(my>0?99:1):Math.round(100/(1+Math.exp(-my/150)));
   render()};
 
-function doMove(m,side,cam){if(!cam)S.needRef=true;
+function doMove(m,side,cam){
+  if(!cam)S.needRef=true;
   S.hist.push({b:S.b,turn:S.turn});
   S.b=R.apply(S.b,m);S.moves.push({side,txt:mtxt(m)});S.turn=-side;S.alert=null;S.sel=-1;S.pend=null;
   S.live=(side===1?'Jogaste ':'O pai jogou ')+mtxt(m);
   if(navigator.vibrate&&side===-1)navigator.vibrate(60);
   afterChange();
 }
-function undo(){const h=S.hist.pop();if(!h)return;S.needRef=true;S.b=h.b;S.turn=h.turn;S.moves.pop();S.probs.length=S.moves.length;S.alert=null;S.sel=-1;afterChange()}
+function undo(){const h=S.hist.pop();if(!h)return;S.needRef=true;S.b=h.b;S.turn=h.turn;S.moves.pop();S.probs.length=S.moves.length;S.alert=null;S.sel=-1;S.live='Jogada desfeita. Repõe as peças no tabuleiro.';afterChange()}
 
 function reason(m,side){
   const legal=R.gen(S.b,side);const mx=legal.length?legal[0].caps.length:0;
@@ -234,24 +253,40 @@ function raiseCheat(m,side,why){
   S.alert={kind:'cheat',m,side,why,fix:legal.slice(0,6).map(mtxt)};
   if(navigator.vibrate)navigator.vibrate([200,100,200]);render();
 }
+function alertMsg(t,p){S.alert={kind:'msg',t,p};render()}
 
-/* ---------- vídeo ---------- */
+/* ---------- câmara e ecrã de jogo ---------- */
 const vid=$('vid'),disp=$('disp'),dctx=disp.getContext('2d');
 const proc=document.createElement('canvas'),pctx=proc.getContext('2d',{willReadFrequently:true});
-let W=0,Hh=0,drag=-1,dragPt=null,upDir=[0,1];
+let VW=0,VH=0,DW=0,DH=0,drag=-1,dragPt=null,upDir=[0,1];
+let view={x:0,y:0,w:1,h:1};
 async function startCam(){
   try{
     const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
     vid.srcObject=st;await vid.play();
-    W=disp.width=vid.videoWidth;Hh=disp.height=vid.videoHeight;
-    proc.width=400;proc.height=Math.round(400*Hh/W);
-    S.camOn=true;$('stage').style.display='block';$('s1').classList.add('done');$('sensRow').style.display='';
-    ['bPause','bCorners'].forEach(id=>$(id).style.display='');
+    VW=vid.videoWidth;VH=vid.videoHeight;
+    proc.width=400;proc.height=Math.round(400*VH/VW);
+    S.camOn=true;document.body.classList.add('game');$('game').appendChild($('alert'));$('sensRow').style.display='';
+    sizeDisp();view=containView();
     try{await navigator.wakeLock.request('screen')}catch(e){}
-    requestAnimationFrame(draw);setInterval(tick,120);
+    requestAnimationFrame(draw);setInterval(tick,90);render();
   }catch(e){alertMsg('Não consegui abrir a câmara','A página tem de estar aberta num endereço https e tens de autorizar a câmara. ('+e.name+')')}
 }
-function alertMsg(t,p){S.alert={kind:'msg',t,p};render()}
+function sizeDisp(){const dpr=Math.min(window.devicePixelRatio||1,2);DW=disp.width=Math.round(disp.clientWidth*dpr);DH=disp.height=Math.round(disp.clientHeight*dpr)}
+addEventListener('resize',()=>{if(S.camOn)sizeDisp()});
+function containView(){const da=DW/DH;let vw=Math.max(VW,VH*da),vh=vw/da;return{x:(VW-vw)/2/VW,y:(VH-vh)/2/VH,w:vw/VW,h:vh/VH}}
+function boardView(){
+  let x0=1,x1=0,y0=1,y1=0;S.corners.forEach(c=>{x0=Math.min(x0,c[0]);x1=Math.max(x1,c[0]);y0=Math.min(y0,c[1]);y1=Math.max(y1,c[1])});
+  const da=DW/DH;let w=(x1-x0)*VW*1.25,h=(y1-y0)*VH*1.25;
+  /* espaço para a barra de cima e de baixo */
+  h*=1.45;
+  if(w/h<da)w=h*da;else h=w/da;
+  const cv=containView();if(w/VW>cv.w){return cv}
+  const cx=(x0+x1)/2*VW,cy=(y0+y1)/2*VH;
+  return{x:(cx-w/2)/VW,y:(cy-h/2)/VH,w:w/VW,h:h/VH};
+}
+const V=(x,y)=>[(x-view.x)/view.w*DW,(y-view.y)/view.h*DH];
+function pt(e){const r=disp.getBoundingClientRect();return[view.x+(e.clientX-r.left)/r.width*view.w,view.y+(e.clientY-r.top)/r.height*view.h]}
 
 function homog(src,dst){
   const A=[],B=[];
@@ -263,45 +298,96 @@ function homog(src,dst){
   const h=new Array(8);for(let i=7;i>=0;i--){let s=B[i];for(let k=i+1;k<8;k++)s-=A[i][k]*h[k];h[i]=s/A[i][i]}
   h.push(1);return h}
 const proj=(h,u,v)=>{const w=h[6]*u+h[7]*v+1;return[(h[0]*u+h[1]*v+h[2])/w,(h[3]*u+h[4]*v+h[5])/w]};
-function setH(){
+function computeH(){
   S.H=S.corners.length===4?homog([[0,0],[8,0],[8,8],[0,8]],S.corners):null;
   if(!S.H)return;
-  $('s2').classList.add('done');S.needRef=true;
-  /* direção do tabuleiro que aparece "para cima" no ecrã: as peças, por terem altura, estendem-se para lá */
   const c=proj(S.H,4,4);let best=null;
-  for(const d of [[0,1],[0,-1],[1,0],[-1,0]]){const p=proj(S.H,4+d[0],4+d[1]);const dy=(p[1]-c[1])*Hh;if(!best||dy<best.dy)best={d,dy}}
+  for(const d of [[0,1],[0,-1],[1,0],[-1,0]]){const p=proj(S.H,4+d[0],4+d[1]);const dy=(p[1]-c[1])*VH;if(!best||dy<best.dy)best={d,dy}}
   upDir=best.d;
 }
+function cornersChanged(){computeH();if(S.H){S.needRef=true;S.needTpl=true}render()}
 
-function pt(e){const r=disp.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
 disp.addEventListener('pointerdown',e=>{
   const p=pt(e);
-  if(S.corners.length<4){S.corners.push(p);drag=S.corners.length-1;dragPt=p;disp.setPointerCapture(e.pointerId);setH();return}
-  let best=-1,bd=1e9;S.corners.forEach((c,k)=>{const d=Math.hypot((c[0]-p[0])*W,(c[1]-p[1])*Hh);if(d<bd){bd=d;best=k}});
-  if(bd<0.1*Math.max(W,Hh)){drag=best;dragPt=p;disp.setPointerCapture(e.pointerId)}
+  if(S.corners.length<4){S.corners.push(p);drag=S.corners.length-1;dragPt=p;disp.setPointerCapture(e.pointerId);cornersChanged();return}
+  let best=-1,bd=1e9;S.corners.forEach((c,k)=>{const d=Math.hypot((c[0]-p[0])*VW,(c[1]-p[1])*VH);if(d<bd){bd=d;best=k}});
+  if(bd<0.12*view.w*VW){drag=best;dragPt=p;disp.setPointerCapture(e.pointerId)}
 });
 disp.addEventListener('pointermove',e=>{if(drag<0)return;const p=pt(e);
-  /* movimento relativo: o dedo não tapa o canto e dá para afinar ao pormenor */
-  const c=S.corners[drag];S.corners[drag]=[c[0]+(p[0]-dragPt[0])*.5,c[1]+(p[1]-dragPt[1])*.5];dragPt=p;setH()});
-disp.addEventListener('pointerup',()=>{drag=-1});
+  const c=S.corners[drag];S.corners[drag]=[c[0]+(p[0]-dragPt[0])*.5,c[1]+(p[1]-dragPt[1])*.5];dragPt=p;computeH()});
+disp.addEventListener('pointerup',()=>{if(drag>=0){drag=-1;cornersChanged()}});
 
+/* ---------- seguimento dos cantos ---------- */
+const TR=10,SR=12;let tpl=null;
+function grab(g,PW,PH,x,y){
+  x=Math.round(x);y=Math.round(y);if(x<TR||y<TR||x>=PW-TR||y>=PH-TR)return null;
+  const n=2*TR+1,t=new Float32Array(n*n);let m=0;
+  for(let j=-TR,k=0;j<=TR;j++)for(let i=-TR;i<=TR;i++,k++){t[k]=g[(y+j)*PW+x+i];m+=t[k]}
+  m/=t.length;let v=0;for(let k=0;k<t.length;k++){t[k]-=m;v+=Math.abs(t[k])}
+  return{t,v:v/t.length}}
+function match(g,PW,PH,T,x0,y0){
+  const n=2*TR+1,W2=2*SR+1,E=new Float32Array(W2*W2).fill(1e9);let best=1e9,bi=-1;
+  const X0=Math.round(x0),Y0=Math.round(y0);
+  for(let dy=-SR;dy<=SR;dy++)for(let dx=-SR;dx<=SR;dx++){
+    const x=X0+dx,y=Y0+dy;if(x<TR||y<TR||x>=PW-TR||y>=PH-TR)continue;
+    let m=0,c=0;for(let j=-TR;j<=TR;j+=2)for(let i=-TR;i<=TR;i+=2){m+=g[(y+j)*PW+x+i];c++}m/=c;
+    let s=0;for(let j=-TR;j<=TR;j+=2){const row=(y+j)*PW+x,tr=(j+TR)*n+TR;for(let i=-TR;i<=TR;i+=2)s+=Math.abs(g[row+i]-m-T.t[tr+i])}
+    s/=c;const k=(dy+SR)*W2+dx+SR;E[k]=s;if(s<best){best=s;bi=k}}
+  if(bi<0)return null;
+  const bx=bi%W2,by=(bi/W2)|0;let ox=0,oy=0;
+  if(bx>0&&bx<W2-1){const l=E[bi-1],r=E[bi+1],d=l-2*best+r;if(d>0)ox=Math.max(-.5,Math.min(.5,(l-r)/(2*d)))}
+  if(by>0&&by<W2-1){const u=E[bi-W2],w=E[bi+W2],d=u-2*best+w;if(d>0)oy=Math.max(-.5,Math.min(.5,(u-w)/(2*d)))}
+  return{x:X0+bx-SR+ox,y:Y0+by-SR+oy,err:best}}
+function track(g,PW,PH){
+  if(S.needTpl&&drag<0){tpl=S.corners.map(c=>grab(g,PW,PH,c[0]*PW,c[1]*PH));S.needTpl=false;S.lost=false;return}
+  if(!tpl||drag>=0)return;
+  const res=S.corners.map((c,k)=>tpl[k]?match(g,PW,PH,tpl[k],c[0]*PW,c[1]*PH):null);
+  const good=res.map((r,k)=>!!(r&&r.err<tpl[k].v*.6+4));
+  const ng=good.filter(Boolean).length;
+  if(ng<3){if(!S.lost){S.lost=true;render()}return}
+  if(S.lost){S.lost=false;render()}
+  let mdx=0,mdy=0;
+  res.forEach((r,k)=>{if(good[k]){mdx+=r.x/PW-S.corners[k][0];mdy+=r.y/PH-S.corners[k][1]}});mdx/=ng;mdy/=ng;
+  let moved=0;
+  const nc=S.corners.map((c,k)=>{const n=good[k]?[res[k].x/PW,res[k].y/PH]:[c[0]+mdx,c[1]+mdy];
+    const d=Math.hypot((n[0]-c[0])*PW,(n[1]-c[1])*PH);if(d<.35)return c;moved=Math.max(moved,d);return n});
+  if(moved){S.corners=nc;S.camMove+=moved;computeH()}
+}
+
+/* ---------- leitura das casas ---------- */
 const lum=a=>a[0]*.3+a[1]*.59+a[2]*.11;
 const dist=(a,b)=>Math.hypot(...a.map((x,j)=>x-b[j]));
 const mean=L=>{const m=L[0].map(()=>0);L.forEach(f=>f.forEach((x,j)=>m[j]+=x));return m.map(x=>x/L.length)};
-const playable=i=>(((i>>3)+(i&7))&1)===S.P;
-const G=6;
-function feats(){
-  const PW=proc.width,PH=proc.height;
-  pctx.drawImage(vid,0,0,PW,PH);
-  const d=pctx.getImageData(0,0,PW,PH).data,F=new Array(64).fill(null);
+const G=3;
+/* imagens integrais: médias de caixas, tolerantes a tremores de 1-2 píxeis */
+let II=null;
+function integral(d,PW,PH){
+  const W1=PW+1,n=W1*(PH+1);
+  if(!II||II.n!==n)II={n,r:new Float64Array(n),g:new Float64Array(n),b:new Float64Array(n)};
+  const {r,g,b}=II;
+  for(let y=0;y<PH;y++){let sr=0,sg=0,sb=0;const o=(y+1)*W1,p=y*W1;
+    for(let x=0;x<PW;x++){const k=(y*PW+x)*4;sr+=d[k];sg+=d[k+1];sb+=d[k+2];
+      r[o+x+1]=r[p+x+1]+sr;g[o+x+1]=g[p+x+1]+sg;b[o+x+1]=b[p+x+1]+sb}}
+}
+function box(A,PW,x0,y0,x1,y1){const W1=PW+1;return A[y1*W1+x1]-A[y0*W1+x1]-A[y1*W1+x0]+A[y0*W1+x0]}
+function feats(d,PW,PH){
+  integral(d,PW,PH);
+  const F=new Array(64).fill(null);
   for(let i=0;i<64;i++){const r=i>>3,c=i&7;
     const cu=c+.5+upDir[0]*.12,cv=r+.5+upDir[1]*.12;
+    const [ax,ay]=proj(S.H,c,r),[bx,by]=proj(S.H,c+1,r+1);
+    const side=Math.hypot((bx-ax)*PW,(by-ay)*PH)/1.414;
+    const hb=Math.max(1,Math.round(side*.11));
     const L=[],col=[0,0,0];let n=0;
     for(let a=0;a<G;a++)for(let b=0;b<G;b++){
-      const [x,y]=proj(S.H,cu-.3+.6*a/(G-1),cv-.3+.6*b/(G-1));const px=Math.round(x*PW),py=Math.round(y*PH);
-      if(px<0||py<0||px>=PW||py>=PH){L.push(null);continue}
-      const k=(py*PW+px)*4;col[0]+=d[k];col[1]+=d[k+1];col[2]+=d[k+2];L.push(d[k]*.3+d[k+1]*.59+d[k+2]*.11);n++}
-    if(n<G*G*.6)continue;
+      const [x,y]=proj(S.H,cu-.24+.48*a/(G-1),cv-.24+.48*b/(G-1));
+      const px=Math.round(x*PW),py=Math.round(y*PH);
+      const x0=px-hb,y0=py-hb,x1=px+hb+1,y1=py+hb+1;
+      if(x0<0||y0<0||x1>PW||y1>PH){L.push(null);continue}
+      const ar=(x1-x0)*(y1-y0);
+      const R_=box(II.r,PW,x0,y0,x1,y1)/ar,G_=box(II.g,PW,x0,y0,x1,y1)/ar,B_=box(II.b,PW,x0,y0,x1,y1)/ar;
+      col[0]+=R_;col[1]+=G_;col[2]+=B_;L.push(R_*.3+G_*.59+B_*.11);n++}
+    if(n<6)continue;
     const cm=col.map(x=>x/n),Lv=L.filter(x=>x!==null),lm=Lv.reduce((s,x)=>s+x,0)/n;
     const sd=Math.sqrt(Lv.reduce((s,x)=>s+(x-lm)**2,0)/n);
     F[i]={L,c:cm,f:[...cm,sd*2]}}
@@ -310,25 +396,26 @@ function diffF(a,b){
   if(!a||!b)return 0;let s=0,n=0;
   for(let k=0;k<a.L.length;k++){if(a.L[k]===null||b.L[k]===null)continue;s+=Math.abs(a.L[k]-b.L[k]);n++}
   return (n?s/n:0)+.3*dist(a.c,b.c)}
+function avgF(B){const n=B.length;return B[0].map((f,i)=>{if(B.some(x=>!x[i]))return B[n-1][i];return{L:f.L.map((v,k)=>v===null?null:B.reduce((s,x)=>s+x[i].L[k],0)/n),c:f.c.map((v,j)=>B.reduce((s,x)=>s+x[i].c[j],0)/n),f:f.f}})}
 function blend(a,b,t){return{L:a.L.map((x,k)=>x===null||b.L[k]===null?x:x+(b.L[k]-x)*t),c:a.c.map((x,j)=>x+(b.c[j]-x)*t),f:a.f}}
 const thrMin=()=>8+(10-S.sens)*2.5;
 
-function calibrate(){
-  if(!S.H){alertMsg('Faltam os cantos','Liga a câmara e toca nos 4 cantos do tabuleiro primeiro.');return}
-  const F=feats();let best=null;
+function start(){
+  const F=S.lastF;
+  if(!S.H||!F){alertMsg('Faltam os cantos','Toca nos 4 cantos do tabuleiro primeiro.');return}
+  let best=null;
   for(const P of [0,1]){const A=[],E=[],D=[];
     for(let i=0;i<64;i++){const r=i>>3,c=i&7;if((r+c)%2!==P||!F[i])continue;(r<3?A:r>4?D:E).push(F[i].f)}
     if(A.length<8||D.length<8||E.length<4)continue;
     const m=mean(A),d=mean(D),e=mean(E),sc=dist(m,e)+dist(d,e);if(!best||sc>best.sc)best={P,m,d,e,sc}}
-  if(!best||best.sc<20){alertMsg('Não encontrei as peças','Os cantos têm de ficar na ponta das casas (onde acaba a última casa), não na moldura do tabuleiro. Confirma também que a posição inicial está montada.');return}
-  S.cal={P:best.P,m:best.m.slice(0,3),d:best.d.slice(0,3)};S.P=best.P;S.alert=null;
-  $('s3').classList.add('done');$('setup').style.display='none';
-  S.live='Pronto. A ver o jogo.';newGame();S.ref=F;S.needRef=false;
+  if(!best||best.sc<20){alertMsg('Não encontrei as peças','Os cantos têm de ficar na ponta das casas (onde acaba a última casa), não na moldura. Confirma também que a posição inicial está montada.');return}
+  S.cal={m:best.m.slice(0,3),d:best.d.slice(0,3)};S.P=best.P;S.alert=null;
+  S.live='Pronto. A ver o jogo.';newGame();S.ref=F;S.needRef=false;S.camMove=0;
 }
 
 function judge(ch,T){
   const out=[];
-  const add=(m,kind,side,keys)=>{
+  const add=(m,kind,side)=>{
     const M=new Set(kind==='pending'?[m.from,m.to]:[m.from,m.to,...m.caps]);
     if(m.from===m.to&&kind!=='pending')M.delete(m.from);
     let minIn=1e9,maxOut=0;
@@ -350,30 +437,45 @@ function judge(ch,T){
   if(j.kind==='cheat')return{type:'cheat',m:j.m,side:j.side,why:reason(j.m,j.side)};
   return{type:'cheat',m:j.m,side:j.side,why:'Jogou fora da vez — era a vez '+(S.turn===1?'tua':'do pai')+'.'};
 }
+function setLive(t){if($('live').textContent!==t)$('live').textContent=t}
 function tick(){
-  if(!S.camOn||!S.H||!S.cal||S.paused)return;
-  const F=feats();
-  let motion=0;
-  for(let i=0;i<64;i++)if(playable(i))motion=Math.max(motion,S.prevF?diffF(F[i],S.prevF[i]):99);
+  if(!S.camOn||S.paused||!vid.videoWidth)return;
+  const PW=proc.width,PH=proc.height;
+  pctx.drawImage(vid,0,0,PW,PH);
+  const d=pctx.getImageData(0,0,PW,PH).data;
+  if(S.corners.length===4){
+    const g=new Float32Array(PW*PH);for(let i=0,k=0;i<g.length;i++,k+=4)g[i]=d[k]*.3+d[k+1]*.59+d[k+2]*.11;
+    track(g,PW,PH);
+  }
+  if(!S.H)return;
+  if(S.lost){S.stab=0;setLive('Perdi o tabuleiro de vista. Aponta outra vez ou toca em Realinhar.');return}
+  const F=feats(d,PW,PH);
+  const mv=[];
+  for(let i=0;i<64;i++)if(playable(i))mv.push(S.prevF?diffF(F[i],S.prevF[i]):99);
+  mv.sort((a,b)=>b-a);const motion=mv[1];S.dbg={motion:+motion.toFixed(1)};
   S.prevF=F;S.lastF=F;
+  if(!S.cal){setLive('Monta a posição inicial e carrega em Começar.');return}
   const T=thrMin();
-  if(motion>T*.6){S.stab=0;S.changed=null;$('live').textContent='Movimento no tabuleiro…';return}
-  S.stab++;
+  if(motion>T*.9){S.stab=0;S.buf=[];S.changed=null;setLive('Movimento no tabuleiro…');return}
+  S.stab++;(S.buf=S.buf||[]).push(F);if(S.buf.length>STABLE)S.buf.shift();
   if(S.stab<STABLE)return;
-  if(S.needRef){S.ref=F;S.needRef=false;S.changed=new Set();$('live').textContent='Referência atualizada. A ver o jogo.';return}
+  const Fa=avgF(S.buf);
+  if(S.needRef){S.ref=Fa;S.needRef=false;S.camMove=0;S.changed=new Set();S.needTpl=true;setLive('Referência atualizada. A ver o jogo.');return}
   const ch=new Array(64).fill(0);
-  for(let i=0;i<64;i++)if(playable(i))ch[i]=diffF(F[i],S.ref[i]);
+  for(let i=0;i<64;i++)if(playable(i))ch[i]=diffF(Fa[i],S.ref[i]);
+  S.dbg.ch=Math.max(...ch).toFixed(1);
   S.changed=new Set();for(let i=0;i<64;i++)if(ch[i]>T)S.changed.add(i);
   if(S.over)return;
   if(S.stab===STABLE){
     if(!S.changed.size){
-      for(let i=0;i<64;i++)if(F[i]&&S.ref[i])S.ref[i]=blend(S.ref[i],F[i],.2);
+      for(let i=0;i<64;i++)if(Fa[i]&&S.ref[i])S.ref[i]=blend(S.ref[i],Fa[i],.2);
       if(S.alert&&S.alert.kind!=='msg'){S.alert=null;S.live='Tabuleiro reposto. Continua.';render()}
-      S.pend=null;
+      S.pend=null;S.camMove=0;
     }else{
       const j=judge(ch,T);S.pend=j;
-      if(j.type==='ok'){doMove(j.m,j.side,true);S.ref=F;S.pend=null}
+      if(j.type==='ok'){doMove(j.m,j.side,true);S.ref=Fa;S.pend=null;S.camMove=0}
       else if(j.type==='pending')S.live='Retira do tabuleiro as peças comidas.';
+      else if(j.type==='unknown'&&S.changed.size>=5&&S.camMove>3){S.needRef=true;S.stab=0;S.pend=null;S.live='A reajustar à nova posição da câmara…'}
       else S.live='A confirmar a jogada…';
     }
   }else if(S.pend&&((S.pend.type==='cheat'&&S.stab===STABLE*3)||(S.pend.type==='unknown'&&S.stab===STABLE*5))){
@@ -381,15 +483,25 @@ function tick(){
     if(j.type==='cheat')raiseCheat(j.m,j.side,j.why);
     else{S.alert={kind:'odd'};if(navigator.vibrate)navigator.vibrate(150);render()}
   }
-  $('live').textContent=S.live||'A ver o jogo.';
+  setLive(S.live||'A ver o jogo.');
 }
 
+function drawVideo(){
+  dctx.fillStyle='#000';dctx.fillRect(0,0,DW,DH);
+  const x0=Math.max(0,view.x),y0=Math.max(0,view.y),x1=Math.min(1,view.x+view.w),y1=Math.min(1,view.y+view.h);
+  if(x1<=x0||y1<=y0)return;
+  const [dx0,dy0]=V(x0,y0),[dx1,dy1]=V(x1,y1);
+  dctx.drawImage(vid,x0*VW,y0*VH,(x1-x0)*VW,(y1-y0)*VH,dx0,dy0,dx1-dx0,dy1-dy0);
+}
 function draw(){
   if(!S.camOn)return;
-  dctx.drawImage(vid,0,0,W,Hh);const lw=Math.max(2,W/320);
-  const P=(u,v)=>{const [x,y]=proj(S.H,u,v);return[x*W,y*Hh]};
+  if(DW!==Math.round(disp.clientWidth*Math.min(window.devicePixelRatio||1,2)))sizeDisp();
+  if(drag<0){const t=S.H?boardView():containView();for(const k of ['x','y','w','h'])view[k]+=(t[k]-view[k])*.15}
+  drawVideo();
+  const lw=Math.max(2,DW/300);
+  const P=(u,v)=>{const [x,y]=proj(S.H,u,v);return V(x,y)};
   if(S.H){
-    dctx.strokeStyle='rgba(255,255,255,.5)';dctx.lineWidth=lw*.5;dctx.beginPath();
+    dctx.strokeStyle=S.lost?'rgba(255,77,77,.7)':'rgba(255,255,255,.5)';dctx.lineWidth=lw*.5;dctx.beginPath();
     for(let k=0;k<=8;k++){let a=P(k,0),b=P(k,8);dctx.moveTo(...a);dctx.lineTo(...b);a=P(0,k);b=P(8,k);dctx.moveTo(...a);dctx.lineTo(...b)}
     dctx.stroke();
     if(S.cal)for(let i=0;i<64;i++){if(!playable(i))continue;const p=S.b[i];const [x,y]=P((i&7)+.5,(i>>3)+.5);
@@ -405,21 +517,41 @@ function draw(){
       dctx.beginPath();dctx.arc(...pts[0],lw*5,0,7);dctx.stroke();
     }
   }
-  S.corners.forEach((c,k)=>{const x=c[0]*W,y=c[1]*Hh;
-    dctx.strokeStyle='#3aa0ff';dctx.lineWidth=lw;dctx.beginPath();dctx.moveTo(x-lw*10,y);dctx.lineTo(x+lw*10,y);dctx.moveTo(x,y-lw*10);dctx.lineTo(x,y+lw*10);dctx.stroke();
-    dctx.beginPath();dctx.arc(x+lw*8,y-lw*8,lw*6,0,7);dctx.fillStyle='rgba(58,160,255,.9)';dctx.fill();
-    dctx.fillStyle='#fff';dctx.font='bold '+(lw*7)+'px Archivo,sans-serif';dctx.textAlign='center';dctx.textBaseline='middle';dctx.fillText(k+1,x+lw*8,y-lw*8)});
-  if(drag>=0){/* lupa para acertar o canto */
-    const c=S.corners[drag],src=W*.08,dst=W*.34,ox=c[0]<.5?W-dst-lw*4:lw*4,oy=lw*4;
-    dctx.drawImage(vid,c[0]*W-src/2,c[1]*Hh-src/2,src,src,ox,oy,dst,dst);
+  S.corners.forEach((c,k)=>{const [x,y]=V(c[0],c[1]);
+    dctx.strokeStyle='#3aa0ff';dctx.lineWidth=lw;dctx.beginPath();dctx.moveTo(x-lw*9,y);dctx.lineTo(x+lw*9,y);dctx.moveTo(x,y-lw*9);dctx.lineTo(x,y+lw*9);dctx.stroke();
+    dctx.beginPath();dctx.arc(x+lw*7,y-lw*7,lw*5.5,0,7);dctx.fillStyle='rgba(58,160,255,.9)';dctx.fill();
+    dctx.fillStyle='#fff';dctx.font='bold '+(lw*6.5)+'px Archivo,sans-serif';dctx.textAlign='center';dctx.textBaseline='middle';dctx.fillText(k+1,x+lw*7,y-lw*7)});
+  if(drag>=0){
+    const c=S.corners[drag],src=VW*.08,dst=Math.min(DW,DH)*.4,[cx]=V(c[0],c[1]),ox=cx<DW/2?DW-dst-lw*4:lw*4,oy=DH*.18;
+    dctx.drawImage(vid,c[0]*VW-src/2,c[1]*VH-src/2,src,src,ox,oy,dst,dst);
     dctx.strokeStyle='#fff';dctx.lineWidth=lw;dctx.strokeRect(ox,oy,dst,dst);
     dctx.strokeStyle='#3aa0ff';dctx.beginPath();dctx.moveTo(ox+dst/2,oy);dctx.lineTo(ox+dst/2,oy+dst);dctx.moveTo(ox,oy+dst/2);dctx.lineTo(ox+dst,oy+dst/2);dctx.stroke()}
-  if(!S.H)$('live').textContent='Toca no canto '+(S.corners.length+1)+' de 4 — na ponta das casas, não na moldura.';
+  if(S.corners.length<4)setLive('Toca no canto '+(S.corners.length+1)+' de 4: '+['teu lado, à esquerda','teu lado, à direita','lado do pai, à direita','lado do pai, à esquerda'][S.corners.length]+'. Na ponta das casas, não na moldura.');
   requestAnimationFrame(draw);
 }
 
 /* ---------- interface ---------- */
 const rgb=a=>'rgb('+a.map(Math.round).join(',')+')';
+let hudPhase='';
+function renderHud(){
+  const phase=S.corners.length<4?'corners':!S.cal?'start':'play';
+  const p=S.probs[S.moves.length];
+  if(p!=null){$('hPct').textContent=p+'%';$('hBar').firstChild.style.width=p+'%'}
+  $('hTurn').textContent=S.over?'Fim do jogo':'Vez: '+(S.turn===1?'tua':'do pai');
+  $('hSug').textContent=phase==='corners'?'Marca os cantos':phase==='start'?'Posição inicial':S.over?(S.over===1?'Ganhaste!':'O pai ganhou.'):S.turn===1?(S.best?'Joga '+mtxt(S.best):'A pensar…'):'À espera do pai';
+  const key=phase+'|'+S.paused+'|'+S.first+'|'+S.corners.length;
+  if(key===hudPhase)return;hudPhase=key;
+  const B=$('hBtns');
+  if(phase==='corners')B.innerHTML=S.corners.length?'<button id="hDel">Apagar último canto</button>':'';
+  else if(phase==='start')B.innerHTML='<span class="seg"><button id="hMe" class="'+(S.first===1?'on':'')+'">Começo eu</button><button id="hDad" class="'+(S.first===-1?'on':'')+'">Começa o pai</button></span><button class="pri" id="hGo">Começar</button><button id="hRe">Realinhar</button>';
+  else B.innerHTML='<button id="hUndo">Desfazer</button><button id="hRe">Realinhar</button><button id="hPause">'+(S.paused?'Retomar':'Pausar')+'</button>';
+  const on=(id,f)=>{const el=$(id);if(el)el.onclick=f};
+  on('hDel',()=>{S.corners.pop();cornersChanged()});
+  on('hMe',()=>{S.first=1;render()});on('hDad',()=>{S.first=-1;render()});
+  on('hGo',start);on('hUndo',undo);
+  on('hRe',()=>{S.corners=[];S.H=null;tpl=null;S.changed=null;S.lost=false;cornersChanged()});
+  on('hPause',()=>{S.paused=!S.paused;setLive(S.paused?'Câmara em pausa.':'A ver o jogo.');render()});
+}
 function render(){
   const mc=S.cal?rgb(S.cal.m):'#f2efe6',dc=S.cal?rgb(S.cal.d):'#222';
   const tg=new Set(),hi=new Set();
@@ -428,15 +560,16 @@ function render(){
   let h='';
   for(let r=7;r>=0;r--)for(let c=0;c<8;c++){const i=r*8+c,p=S.b[i],dk=(r+c)%2===S.P;
     const cls=(dk?'d':'l')+(i===S.sel?' sel':'')+(tg.has(i)?' tgt':'')+(hi.has(i)?' hi':'');
-    const pc=p?'<b style="background:'+(p>0?mc:dc)+';color:'+(lum((p>0?S.cal?.m:S.cal?.d)||(p>0?[240,240,230]:[30,30,30]))>128?'#000':'#fff')+'">'+(Math.abs(p)===2?'♛':'')+'</b>':'';
+    const base=p>0?(S.cal?S.cal.m:[240,240,230]):(S.cal?S.cal.d:[30,30,30]);
+    const pc=p?'<b style="background:'+(p>0?mc:dc)+';color:'+(lum(base)>128?'#000':'#fff')+'">'+(Math.abs(p)===2?'♛':'')+'</b>':'';
     h+='<div class="'+cls+'" data-i="'+i+'">'+pc+(c===0?'<small>'+(r+1)+'</small>':'')+'</div>'}
   $('board').innerHTML=h;
   $('arr').innerHTML=S.best&&S.turn===1&&!S.over?'<defs><marker id="ah" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3aa0ff"/></marker></defs><polyline points="'+S.best.path.map(i=>((i&7)+.5)+','+(7-(i>>3)+.5)).join(' ')+'" fill="none" stroke="#3aa0ff" stroke-width=".14" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah)" opacity=".9"/>':'';
   const p=S.probs[S.moves.length];
   if(p!=null){$('pct').textContent=p+'%';$('bar').firstChild.style.width=p+'%'}
-  const pts=S.probs.map((v,k)=>v==null?null:[k,v]).filter(Boolean);
-  $('spark').setAttribute('viewBox','0 0 '+Math.max(1,S.moves.length)+' 100');
-  $('spark').innerHTML='<line x1="0" x2="'+Math.max(1,S.moves.length)+'" y1="50" y2="50" stroke="#2a2f3a" stroke-width="1" vector-effect="non-scaling-stroke"/>'+(pts.length>1?'<polyline points="'+pts.map(([k,v])=>k+','+(100-v)).join(' ')+'" fill="none" stroke="#3aa0ff" stroke-width="2" vector-effect="non-scaling-stroke"/>':'');
+  const pts=S.probs.map((v,k)=>v==null?null:[k,v]).filter(Boolean),n=Math.max(1,S.moves.length);
+  $('spark').setAttribute('viewBox','0 0 '+n+' 100');
+  $('spark').innerHTML='<line x1="0" x2="'+n+'" y1="50" y2="50" stroke="#2a2f3a" stroke-width="1" vector-effect="non-scaling-stroke"/>'+(pts.length>1?'<polyline points="'+pts.map(([k,v])=>k+','+(100-v)).join(' ')+'" fill="none" stroke="#3aa0ff" stroke-width="2" vector-effect="non-scaling-stroke"/>':'');
   if(S.over){$('turn').textContent='Fim do jogo';$('sug').textContent=S.over===1?'Ganhaste!':'O pai ganhou.';$('dep').textContent=''}
   else{$('turn').textContent='Vez: '+(S.turn===1?'tua':'do pai');
     $('sug').textContent=S.turn===1?(S.best?'Joga '+mtxt(S.best):'A pensar…'):'À espera do pai';
@@ -446,20 +579,21 @@ function render(){
   if(!A){al.style.display='none'}
   else{al.style.display='block';
     if(A.kind==='cheat')al.innerHTML='<h2>Jogada inválida — '+who(A.side)+'</h2><p>'+A.why+' ('+mtxt(A.m)+')</p><p class="mute">Jogadas válidas: '+(A.fix.join(', ')||'nenhuma')+'. Repõe as peças e a página continua sozinha.</p><div class="row"><button id="aOk">Aceitar mesmo assim</button><button id="aX">Fechar</button></div>';
-    else if(A.kind==='odd')al.innerHTML='<h2>A câmara não reconhece esta posição</h2><p>Apareceram ou desapareceram peças sem uma jogada que o explique.</p><div class="row"><button id="aCam">Ignorar e continuar</button><button id="aEd">Corrigir à mão</button><button id="aX">Fechar</button></div>';
+    else if(A.kind==='odd')al.innerHTML='<h2>Não percebi esta jogada</h2><p>Mudaram casas sem uma jogada que o explique.</p><div class="row"><button id="aCam">Ignorar e continuar</button><button id="aEd">Corrigir à mão</button><button id="aX">Fechar</button></div>';
     else al.innerHTML='<h2>'+A.t+'</h2><p>'+A.p+'</p><div class="row"><button id="aX">Fechar</button></div>';
     const b=id=>al.querySelector('#'+id);
     b('aX')&&(b('aX').onclick=()=>{S.alert=null;render()});
     b('aOk')&&(b('aOk').onclick=()=>doMove(A.m,A.side));
     b('aCam')&&(b('aCam').onclick=()=>{S.needRef=true;S.alert=null;render()});
-    b('aEd')&&(b('aEd').onclick=()=>{S.alert=null;setMode('edit')});
+    b('aEd')&&(b('aEd').onclick=()=>{S.alert=null;setMode('edit');document.body.classList.add('sheet')});
   }
+  if(S.camOn)renderHud();
 }
 function setMode(m){S.mode=m;S.sel=-1;$('bMode').textContent='Modo: '+(m==='move'?'mover':'editar');$('bTurn').style.display=m==='edit'?'':'none';render()}
 $('board').addEventListener('click',e=>{
   const d=e.target.closest('[data-i]');if(!d)return;const i=+d.dataset.i;
-  if((((i>>3)+(i&7))&1)!==S.P)return;
-  if(S.mode==='edit'){const cyc=[0,1,2,-1,-2];if(!S.hist.length||S.moves[S.moves.length-1]?.txt!=='correção'){S.hist.push({b:S.b,turn:S.turn});S.moves.push({side:0,txt:'correção'})}
+  if(!playable(i))return;
+  if(S.mode==='edit'){const cyc=[0,1,2,-1,-2];if(S.moves[S.moves.length-1]?.txt!=='correção'){S.hist.push({b:S.b,turn:S.turn});S.moves.push({side:0,txt:'correção'})}
     S.b=S.b.slice();S.b[i]=cyc[(cyc.indexOf(S.b[i])+1)%5];S.needRef=true;afterChange();return}
   const p=S.b[i];
   if(p&&Math.sign(p)===S.turn){S.sel=i===S.sel?-1:i;render();return}
@@ -471,18 +605,15 @@ $('board').addEventListener('click',e=>{
   if(rl.length)raiseCheat(rl[0],S.turn,reason(rl[0],S.turn));else render();
 });
 $('bCam').onclick=startCam;
-$('bCal').onclick=calibrate;
-$('fMe').onclick=()=>{S.first=1;$('fMe').classList.add('on');$('fDad').classList.remove('on');if(!S.moves.length){S.turn=1;afterChange()}};
-$('fDad').onclick=()=>{S.first=-1;$('fDad').classList.add('on');$('fMe').classList.remove('on');if(!S.moves.length){S.turn=-1;afterChange()}};
+$('hMenu').onclick=()=>document.body.classList.add('sheet');
+$('bClose').onclick=()=>document.body.classList.remove('sheet');
 $('bUndo').onclick=undo;
 $('bMode').onclick=()=>setMode(S.mode==='move'?'edit':'move');
 $('bTurn').onclick=()=>{S.turn=-S.turn;afterChange()};
-$('bPause').onclick=()=>{S.paused=!S.paused;$('bPause').textContent=S.paused?'Retomar câmara':'Pausar câmara';$('live').textContent=S.paused?'Câmara em pausa.':'A ver o jogo.'};
-$('bCorners').onclick=()=>{S.corners=[];S.H=null;S.changed=null;$('s2').classList.remove('done')};
 $('bNew').onclick=()=>{newGame();S.needRef=true};
 $('sens').oninput=e=>{S.sens=+e.target.value};
 newGame();
-window.__dam={S,setH,afterChange};
+window.__dam={S,computeH,afterChange};
 }
 </script>
 </body>
