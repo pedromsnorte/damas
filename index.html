@@ -37,8 +37,8 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 <section id="setup">
 <ol>
 <li id="s1"><b>Liga a câmara.</b> Pousa o telemóvel onde der para ver o tabuleiro inteiro, de qualquer ângulo, com boa luz.<div class="row" style="margin-top:6px"><button class="pri" id="bCam">Ligar câmara</button></div></li>
-<li id="s2"><b>Marca os 4 cantos do tabuleiro</b> tocando no vídeo, por esta ordem:<br><span class="mute">1 — teu lado, à esquerda · 2 — teu lado, à direita · 3 — lado do pai, à direita · 4 — lado do pai, à esquerda. Depois podes arrastar os cantos para afinar.</span></li>
-<li id="s3"><b>Monta a posição inicial e calibra.</b> As tuas peças do teu lado.<div class="row" style="margin-top:6px"><span class="mute">Começa:</span><span class="seg"><button id="fMe" class="on">Eu</button><button id="fDad">Pai</button></span><button class="pri" id="bCal">Calibrar e começar</button></div></li>
+<li id="s2"><b>Marca os 4 cantos da zona das casas</b> (onde acaba a última casa, <u>não</u> a moldura do tabuleiro), tocando no vídeo por esta ordem:<br><span class="mute">1 — teu lado, à esquerda · 2 — teu lado, à direita · 3 — lado do pai, à direita · 4 — lado do pai, à esquerda. Arrasta para afinar: aparece uma lupa e o canto mexe-se devagar para acertares ao pormenor. As linhas brancas devem cair em cima das linhas entre as casas.</span></li>
+<li id="s3"><b>Monta a posição inicial e carrega em começar.</b> As tuas peças do teu lado. Durante o jogo, tira a mão de cima do tabuleiro depois de jogar.<div class="row" style="margin-top:6px"><span class="mute">Começa:</span><span class="seg"><button id="fMe" class="on">Eu</button><button id="fDad">Pai</button></span><button class="pri" id="bCal">Começar</button></div></li>
 </ol>
 <p class="mute" style="margin:0">Sem câmara também dá: joga tocando no tabuleiro de baixo.</p>
 </section>
@@ -97,6 +97,7 @@ button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 <button id="bCorners" style="display:none">Refazer cantos</button>
 <button id="bNew">Novo jogo</button>
 </div>
+<div class="row" id="sensRow" style="display:none;margin-top:10px"><label for="sens" class="mute">Sensibilidade da câmara</label><input id="sens" type="range" min="1" max="10" value="5" style="flex:1"></div>
 <p class="mute">Modo mover: toca na peça e depois no destino. Modo editar: cada toque muda a casa (vazia → tua → tua dama → do pai → dama do pai). A percentagem é uma estimativa do motor, não uma probabilidade exata.</p>
 </section>
 </main>
@@ -192,8 +193,8 @@ const $=id=>document.getElementById(id);
 const SRC=$('rules').textContent;
 const R=new Function(SRC+';return {gen,apply,occ,evaluate}')();
 const worker=new Worker(URL.createObjectURL(new Blob([SRC+$('eng').textContent],{type:'text/javascript'})));
-const COLS='abcdefgh',STABLE=6;
-const S={b:null,turn:1,first:1,P:0,hist:[],probs:[],moves:[],best:null,depth:0,sel:-1,mode:'move',corners:[],H:null,cal:null,obs:null,lastF:null,alert:null,camOn:false,paused:false,over:null,reqId:0,stab:0,lastKey:'',pend:null,live:''};
+const COLS='abcdefgh',STABLE=5;
+const S={b:null,turn:1,first:1,P:0,hist:[],probs:[],moves:[],best:null,depth:0,sel:-1,mode:'move',corners:[],H:null,cal:null,obs:null,lastF:null,alert:null,camOn:false,paused:false,over:null,reqId:0,stab:0,lastKey:'',pend:null,live:'',ref:null,needRef:false,prevF:null,changed:null,sens:5};
 
 function initial(P){const b=new Int8Array(64);for(let i=0;i<64;i++){const r=i>>3,c=i&7;if((r+c)%2!==P)continue;if(r<3)b[i]=1;else if(r>4)b[i]=-1}return b}
 const sq=i=>COLS[i&7]+((i>>3)+1);
@@ -212,14 +213,14 @@ worker.onmessage=e=>{const d=e.data;if(d.id!==S.reqId)return;
   S.probs[S.moves.length]=Math.abs(my)>9000?(my>0?99:1):Math.round(100/(1+Math.exp(-my/150)));
   render()};
 
-function doMove(m,side){
+function doMove(m,side,cam){if(!cam)S.needRef=true;
   S.hist.push({b:S.b,turn:S.turn});
   S.b=R.apply(S.b,m);S.moves.push({side,txt:mtxt(m)});S.turn=-side;S.alert=null;S.sel=-1;S.pend=null;
   S.live=(side===1?'Jogaste ':'O pai jogou ')+mtxt(m);
   if(navigator.vibrate&&side===-1)navigator.vibrate(60);
   afterChange();
 }
-function undo(){const h=S.hist.pop();if(!h)return;S.b=h.b;S.turn=h.turn;S.moves.pop();S.probs.length=S.moves.length;S.alert=null;S.sel=-1;afterChange()}
+function undo(){const h=S.hist.pop();if(!h)return;S.needRef=true;S.b=h.b;S.turn=h.turn;S.moves.pop();S.probs.length=S.moves.length;S.alert=null;S.sel=-1;afterChange()}
 
 function reason(m,side){
   const legal=R.gen(S.b,side);const mx=legal.length?legal[0].caps.length:0;
@@ -237,14 +238,14 @@ function raiseCheat(m,side,why){
 /* ---------- vídeo ---------- */
 const vid=$('vid'),disp=$('disp'),dctx=disp.getContext('2d');
 const proc=document.createElement('canvas'),pctx=proc.getContext('2d',{willReadFrequently:true});
-let W=0,Hh=0,drag=-1;
+let W=0,Hh=0,drag=-1,dragPt=null,upDir=[0,1];
 async function startCam(){
   try{
     const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
     vid.srcObject=st;await vid.play();
     W=disp.width=vid.videoWidth;Hh=disp.height=vid.videoHeight;
-    proc.width=320;proc.height=Math.round(320*Hh/W);
-    S.camOn=true;$('stage').style.display='block';$('s1').classList.add('done');
+    proc.width=400;proc.height=Math.round(400*Hh/W);
+    S.camOn=true;$('stage').style.display='block';$('s1').classList.add('done');$('sensRow').style.display='';
     ['bPause','bCorners'].forEach(id=>$(id).style.display='');
     try{await navigator.wakeLock.request('screen')}catch(e){}
     requestAnimationFrame(draw);setInterval(tick,120);
@@ -262,98 +263,139 @@ function homog(src,dst){
   const h=new Array(8);for(let i=7;i>=0;i--){let s=B[i];for(let k=i+1;k<8;k++)s-=A[i][k]*h[k];h[i]=s/A[i][i]}
   h.push(1);return h}
 const proj=(h,u,v)=>{const w=h[6]*u+h[7]*v+1;return[(h[0]*u+h[1]*v+h[2])/w,(h[3]*u+h[4]*v+h[5])/w]};
-function setH(){S.H=S.corners.length===4?homog([[0,0],[8,0],[8,8],[0,8]],S.corners):null;if(S.H)$('s2').classList.add('done')}
+function setH(){
+  S.H=S.corners.length===4?homog([[0,0],[8,0],[8,8],[0,8]],S.corners):null;
+  if(!S.H)return;
+  $('s2').classList.add('done');S.needRef=true;
+  /* direção do tabuleiro que aparece "para cima" no ecrã: as peças, por terem altura, estendem-se para lá */
+  const c=proj(S.H,4,4);let best=null;
+  for(const d of [[0,1],[0,-1],[1,0],[-1,0]]){const p=proj(S.H,4+d[0],4+d[1]);const dy=(p[1]-c[1])*Hh;if(!best||dy<best.dy)best={d,dy}}
+  upDir=best.d;
+}
 
 function pt(e){const r=disp.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
 disp.addEventListener('pointerdown',e=>{
   const p=pt(e);
-  if(S.corners.length<4){S.corners.push(p);setH();return}
+  if(S.corners.length<4){S.corners.push(p);drag=S.corners.length-1;dragPt=p;disp.setPointerCapture(e.pointerId);setH();return}
   let best=-1,bd=1e9;S.corners.forEach((c,k)=>{const d=Math.hypot((c[0]-p[0])*W,(c[1]-p[1])*Hh);if(d<bd){bd=d;best=k}});
-  if(bd<0.08*Math.max(W,Hh)){drag=best;disp.setPointerCapture(e.pointerId)}
+  if(bd<0.1*Math.max(W,Hh)){drag=best;dragPt=p;disp.setPointerCapture(e.pointerId)}
 });
-disp.addEventListener('pointermove',e=>{if(drag<0)return;S.corners[drag]=pt(e);setH()});
+disp.addEventListener('pointermove',e=>{if(drag<0)return;const p=pt(e);
+  /* movimento relativo: o dedo não tapa o canto e dá para afinar ao pormenor */
+  const c=S.corners[drag];S.corners[drag]=[c[0]+(p[0]-dragPt[0])*.5,c[1]+(p[1]-dragPt[1])*.5];dragPt=p;setH()});
 disp.addEventListener('pointerup',()=>{drag=-1});
 
 const lum=a=>a[0]*.3+a[1]*.59+a[2]*.11;
-const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
-const mean=L=>{const m=[0,0,0];L.forEach(f=>{m[0]+=f[0];m[1]+=f[1];m[2]+=f[2]});return m.map(x=>x/L.length)};
+const dist=(a,b)=>Math.hypot(...a.map((x,j)=>x-b[j]));
+const mean=L=>{const m=L[0].map(()=>0);L.forEach(f=>f.forEach((x,j)=>m[j]+=x));return m.map(x=>x/L.length)};
+const playable=i=>(((i>>3)+(i&7))&1)===S.P;
+const G=6;
 function feats(){
-  pctx.drawImage(vid,0,0,proc.width,proc.height);
-  const PW=proc.width,PH=proc.height,d=pctx.getImageData(0,0,PW,PH).data,F=new Array(64).fill(null);
-  for(let i=0;i<64;i++){const r=i>>3,c=i&7,sm=[];
-    for(let a=0;a<4;a++)for(let bb=0;bb<4;bb++){
-      const [x,y]=proj(S.H,c+.3+.4*a/3,r+.3+.4*bb/3);const px=Math.round(x*PW),py=Math.round(y*PH);
-      if(px<0||py<0||px>=PW||py>=PH)continue;const k=(py*PW+px)*4;sm.push([d[k],d[k+1],d[k+2]])}
-    if(sm.length<6)continue;sm.sort((p,q)=>lum(p)-lum(q));F[i]=mean(sm.slice(3,sm.length-3))}
+  const PW=proc.width,PH=proc.height;
+  pctx.drawImage(vid,0,0,PW,PH);
+  const d=pctx.getImageData(0,0,PW,PH).data,F=new Array(64).fill(null);
+  for(let i=0;i<64;i++){const r=i>>3,c=i&7;
+    const cu=c+.5+upDir[0]*.12,cv=r+.5+upDir[1]*.12;
+    const L=[],col=[0,0,0];let n=0;
+    for(let a=0;a<G;a++)for(let b=0;b<G;b++){
+      const [x,y]=proj(S.H,cu-.3+.6*a/(G-1),cv-.3+.6*b/(G-1));const px=Math.round(x*PW),py=Math.round(y*PH);
+      if(px<0||py<0||px>=PW||py>=PH){L.push(null);continue}
+      const k=(py*PW+px)*4;col[0]+=d[k];col[1]+=d[k+1];col[2]+=d[k+2];L.push(d[k]*.3+d[k+1]*.59+d[k+2]*.11);n++}
+    if(n<G*G*.6)continue;
+    const cm=col.map(x=>x/n),Lv=L.filter(x=>x!==null),lm=Lv.reduce((s,x)=>s+x,0)/n;
+    const sd=Math.sqrt(Lv.reduce((s,x)=>s+(x-lm)**2,0)/n);
+    F[i]={L,c:cm,f:[...cm,sd*2]}}
   return F}
-function observe(){
-  const F=feats();S.lastF=F;const C=S.cal,O=new Int8Array(64);
-  const thr=0.15*Math.min(dist(C.m,C.d),dist(C.m,C.e),dist(C.d,C.e));
-  for(let i=0;i<64;i++){if((((i>>3)+(i&7))&1)!==S.P)continue;const f=F[i];if(!f){O[i]=9;continue}
-    const ds=[[dist(f,C.e),0],[dist(f,C.m),1],[dist(f,C.d),-1]].sort((a,b)=>a[0]-b[0]);
-    O[i]=ds[1][0]-ds[0][0]<thr?9:ds[0][1]}
-  return O}
+function diffF(a,b){
+  if(!a||!b)return 0;let s=0,n=0;
+  for(let k=0;k<a.L.length;k++){if(a.L[k]===null||b.L[k]===null)continue;s+=Math.abs(a.L[k]-b.L[k]);n++}
+  return (n?s/n:0)+.3*dist(a.c,b.c)}
+function blend(a,b,t){return{L:a.L.map((x,k)=>x===null||b.L[k]===null?x:x+(b.L[k]-x)*t),c:a.c.map((x,j)=>x+(b.c[j]-x)*t),f:a.f}}
+const thrMin=()=>8+(10-S.sens)*2.5;
+
 function calibrate(){
   if(!S.H){alertMsg('Faltam os cantos','Liga a câmara e toca nos 4 cantos do tabuleiro primeiro.');return}
   const F=feats();let best=null;
   for(const P of [0,1]){const A=[],E=[],D=[];
-    for(let i=0;i<64;i++){const r=i>>3,c=i&7;if((r+c)%2!==P||!F[i])continue;(r<3?A:r>4?D:E).push(F[i])}
+    for(let i=0;i<64;i++){const r=i>>3,c=i&7;if((r+c)%2!==P||!F[i])continue;(r<3?A:r>4?D:E).push(F[i].f)}
     if(A.length<8||D.length<8||E.length<4)continue;
     const m=mean(A),d=mean(D),e=mean(E),sc=dist(m,e)+dist(d,e);if(!best||sc>best.sc)best={P,m,d,e,sc}}
-  if(!best||best.sc<40){alertMsg('Não encontrei as peças','Confirma que os cantos estão bem marcados e que a posição inicial está montada, com as tuas peças do teu lado.');return}
-  S.cal=best;S.P=best.P;S.alert=null;
-  if(dist(best.m,best.d)<30)alertMsg('Cores parecidas','As tuas peças e as do pai parecem muito iguais na câmara. Melhora a luz e calibra outra vez.');
+  if(!best||best.sc<20){alertMsg('Não encontrei as peças','Os cantos têm de ficar na ponta das casas (onde acaba a última casa), não na moldura do tabuleiro. Confirma também que a posição inicial está montada.');return}
+  S.cal={P:best.P,m:best.m.slice(0,3),d:best.d.slice(0,3)};S.P=best.P;S.alert=null;
   $('s3').classList.add('done');$('setup').style.display='none';
-  S.live='Calibrado. A ver o jogo.';newGame();
+  S.live='Pronto. A ver o jogo.';newGame();S.ref=F;S.needRef=false;
 }
-function adapt(O){const F=S.lastF,C=S.cal;if(!F)return;
-  for(let i=0;i<64;i++){if(!F[i]||(((i>>3)+(i&7))&1)!==S.P)continue;const k=O[i]===1?'m':O[i]===-1?'d':'e';
-    C[k]=C[k].map((x,j)=>x+.03*(F[i][j]-x))}}
 
-function judge(O){
-  const cur=R.occ(S.b);if(same(O,cur))return{type:'same'};
-  const legal=R.gen(S.b,S.turn);
-  for(const m of legal)if(same(O,R.occ(R.apply(S.b,m))))return{type:'ok',m,side:S.turn};
-  for(const m of legal){if(!m.caps.length)continue;const o=R.occ(R.apply(S.b,m));m.caps.forEach(c=>o[c]=-S.turn);if(same(O,o))return{type:'pending'}}
-  for(const m of R.gen(S.b,S.turn,{relax:true}))if(same(O,R.occ(R.apply(S.b,m))))return{type:'cheat',m,side:S.turn,why:reason(m,S.turn)};
-  for(const m of R.gen(S.b,-S.turn,{relax:true}))if(same(O,R.occ(R.apply(S.b,m))))return{type:'cheat',m,side:-S.turn,why:'Jogou fora da vez — era a vez '+(S.turn===1?'de ti':'do pai')+'.'};
-  return{type:'unknown',O};
+function judge(ch,T){
+  const out=[];
+  const add=(m,kind,side,keys)=>{
+    const M=new Set(kind==='pending'?[m.from,m.to]:[m.from,m.to,...m.caps]);
+    if(m.from===m.to&&kind!=='pending')M.delete(m.from);
+    let minIn=1e9,maxOut=0;
+    for(let i=0;i<64;i++){if(!playable(i))continue;if(M.has(i))minIn=Math.min(minIn,ch[i]);else maxOut=Math.max(maxOut,ch[i])}
+    if(minIn>T&&maxOut<Math.max(T,minIn*.55))out.push({m,kind,side,sc:minIn-maxOut,n:M.size});
+  };
+  const key=m=>m.from+'-'+m.to+':'+m.caps.slice().sort((a,b)=>a-b).join(',');
+  const legal=R.gen(S.b,S.turn),lk=new Set(legal.map(key));
+  legal.forEach(m=>add(m,'ok',S.turn));
+  legal.filter(m=>m.caps.length).forEach(m=>add(m,'pending',S.turn));
+  R.gen(S.b,S.turn,{relax:true}).filter(m=>!lk.has(key(m))).forEach(m=>add(m,'cheat',S.turn));
+  R.gen(S.b,-S.turn,{relax:true}).forEach(m=>add(m,'turn',-S.turn));
+  if(!out.length)return{type:'unknown'};
+  const rank={ok:3,pending:2,cheat:1,turn:0};
+  out.sort((a,b)=>b.n-a.n||b.sc-a.sc||rank[b.kind]-rank[a.kind]);
+  const j=out[0];
+  if(j.kind==='ok')return{type:'ok',m:j.m,side:j.side};
+  if(j.kind==='pending')return{type:'pending'};
+  if(j.kind==='cheat')return{type:'cheat',m:j.m,side:j.side,why:reason(j.m,j.side)};
+  return{type:'cheat',m:j.m,side:j.side,why:'Jogou fora da vez — era a vez '+(S.turn===1?'tua':'do pai')+'.'};
 }
 function tick(){
   if(!S.camOn||!S.H||!S.cal||S.paused)return;
-  const O=observe();S.obs=O;const key=O.join('');
-  if(key===S.lastKey)S.stab++;else{S.lastKey=key;S.stab=1;S.pend=null}
-  const unc=O.reduce((n,v)=>n+(v===9),0);
-  if(unc){$('live').textContent='A ver o tabuleiro… ('+unc+' casa'+(unc>1?'s':'')+' tapada'+(unc>1?'s':'')+' ou com sombra)';return}
+  const F=feats();
+  let motion=0;
+  for(let i=0;i<64;i++)if(playable(i))motion=Math.max(motion,S.prevF?diffF(F[i],S.prevF[i]):99);
+  S.prevF=F;S.lastF=F;
+  const T=thrMin();
+  if(motion>T*.6){S.stab=0;S.changed=null;$('live').textContent='Movimento no tabuleiro…';return}
+  S.stab++;
+  if(S.stab<STABLE)return;
+  if(S.needRef){S.ref=F;S.needRef=false;S.changed=new Set();$('live').textContent='Referência atualizada. A ver o jogo.';return}
+  const ch=new Array(64).fill(0);
+  for(let i=0;i<64;i++)if(playable(i))ch[i]=diffF(F[i],S.ref[i]);
+  S.changed=new Set();for(let i=0;i<64;i++)if(ch[i]>T)S.changed.add(i);
   if(S.over)return;
-  if(S.stab===STABLE){const j=judge(O);S.pend=j;
-    if(j.type==='same'){adapt(O);if(S.alert&&S.alert.kind!=='msg'){S.alert=null;S.live='Tabuleiro reposto. Continua.';render()}}
-    else if(j.type==='ok')doMove(j.m,j.side);
-    else if(j.type==='pending')S.live='Retira do tabuleiro as peças comidas.';
-    else S.live='A confirmar a jogada…';
+  if(S.stab===STABLE){
+    if(!S.changed.size){
+      for(let i=0;i<64;i++)if(F[i]&&S.ref[i])S.ref[i]=blend(S.ref[i],F[i],.2);
+      if(S.alert&&S.alert.kind!=='msg'){S.alert=null;S.live='Tabuleiro reposto. Continua.';render()}
+      S.pend=null;
+    }else{
+      const j=judge(ch,T);S.pend=j;
+      if(j.type==='ok'){doMove(j.m,j.side,true);S.ref=F;S.pend=null}
+      else if(j.type==='pending')S.live='Retira do tabuleiro as peças comidas.';
+      else S.live='A confirmar a jogada…';
+    }
   }else if(S.pend&&((S.pend.type==='cheat'&&S.stab===STABLE*3)||(S.pend.type==='unknown'&&S.stab===STABLE*5))){
-    const j=S.pend;
+    const j=S.pend;S.pend=null;
     if(j.type==='cheat')raiseCheat(j.m,j.side,j.why);
-    else{S.alert={kind:'odd',O:j.O};if(navigator.vibrate)navigator.vibrate(150);render()}
+    else{S.alert={kind:'odd'};if(navigator.vibrate)navigator.vibrate(150);render()}
   }
   $('live').textContent=S.live||'A ver o jogo.';
 }
-function useCamera(O){S.hist.push({b:S.b,turn:S.turn});const n=new Int8Array(64);
-  for(let i=0;i<64;i++){if(!O[i]||O[i]===9)continue;n[i]=Math.sign(S.b[i])===O[i]?S.b[i]:O[i]}
-  S.b=n;S.alert=null;S.moves.push({side:0,txt:'correção'});afterChange()}
 
 function draw(){
   if(!S.camOn)return;
   dctx.drawImage(vid,0,0,W,Hh);const lw=Math.max(2,W/320);
   const P=(u,v)=>{const [x,y]=proj(S.H,u,v);return[x*W,y*Hh]};
   if(S.H){
-    dctx.strokeStyle='rgba(255,255,255,.55)';dctx.lineWidth=lw*.6;dctx.beginPath();
+    dctx.strokeStyle='rgba(255,255,255,.5)';dctx.lineWidth=lw*.5;dctx.beginPath();
     for(let k=0;k<=8;k++){let a=P(k,0),b=P(k,8);dctx.moveTo(...a);dctx.lineTo(...b);a=P(0,k);b=P(8,k);dctx.moveTo(...a);dctx.lineTo(...b)}
     dctx.stroke();
-    if(S.obs&&S.cal)for(let i=0;i<64;i++){if((((i>>3)+(i&7))&1)!==S.P)continue;const o=S.obs[i];const [x,y]=P((i&7)+.5,(i>>3)+.5);
-      dctx.beginPath();dctx.arc(x,y,lw*(o?3:1.5),0,7);
-      dctx.fillStyle=o===9?'#ffd24a':o===1?'#3aa0ff':o===-1?'#ff4d4d':'rgba(255,255,255,.6)';dctx.fill()}
-    if(S.best&&S.turn===1&&!S.over){
+    if(S.cal)for(let i=0;i<64;i++){if(!playable(i))continue;const p=S.b[i];const [x,y]=P((i&7)+.5,(i>>3)+.5);
+      if(p){dctx.beginPath();dctx.arc(x,y,lw*(Math.abs(p)===2?4.5:3),0,7);dctx.fillStyle=p>0?'#3aa0ff':'#ff4d4d';dctx.fill()}
+      if(S.changed&&S.changed.has(i)){dctx.beginPath();dctx.arc(x,y,lw*8,0,7);dctx.strokeStyle='#ffd24a';dctx.lineWidth=lw*1.5;dctx.stroke()}}
+    if(S.best&&S.turn===1&&!S.over&&S.cal){
       const pts=S.best.path.map(i=>P((i&7)+.5,(i>>3)+.5));
       dctx.strokeStyle='#3aa0ff';dctx.lineWidth=lw*3;dctx.lineCap='round';dctx.lineJoin='round';
       dctx.beginPath();dctx.moveTo(...pts[0]);pts.slice(1).forEach(p=>dctx.lineTo(...p));dctx.stroke();
@@ -363,9 +405,16 @@ function draw(){
       dctx.beginPath();dctx.arc(...pts[0],lw*5,0,7);dctx.stroke();
     }
   }
-  S.corners.forEach((c,k)=>{dctx.beginPath();dctx.arc(c[0]*W,c[1]*Hh,lw*7,0,7);dctx.fillStyle='rgba(58,160,255,.85)';dctx.fill();
-    dctx.fillStyle='#fff';dctx.font='bold '+(lw*8)+'px Archivo,sans-serif';dctx.textAlign='center';dctx.textBaseline='middle';dctx.fillText(k+1,c[0]*W,c[1]*Hh)});
-  if(!S.H)$('live').textContent='Toca no canto '+(S.corners.length+1)+' de 4.';
+  S.corners.forEach((c,k)=>{const x=c[0]*W,y=c[1]*Hh;
+    dctx.strokeStyle='#3aa0ff';dctx.lineWidth=lw;dctx.beginPath();dctx.moveTo(x-lw*10,y);dctx.lineTo(x+lw*10,y);dctx.moveTo(x,y-lw*10);dctx.lineTo(x,y+lw*10);dctx.stroke();
+    dctx.beginPath();dctx.arc(x+lw*8,y-lw*8,lw*6,0,7);dctx.fillStyle='rgba(58,160,255,.9)';dctx.fill();
+    dctx.fillStyle='#fff';dctx.font='bold '+(lw*7)+'px Archivo,sans-serif';dctx.textAlign='center';dctx.textBaseline='middle';dctx.fillText(k+1,x+lw*8,y-lw*8)});
+  if(drag>=0){/* lupa para acertar o canto */
+    const c=S.corners[drag],src=W*.08,dst=W*.34,ox=c[0]<.5?W-dst-lw*4:lw*4,oy=lw*4;
+    dctx.drawImage(vid,c[0]*W-src/2,c[1]*Hh-src/2,src,src,ox,oy,dst,dst);
+    dctx.strokeStyle='#fff';dctx.lineWidth=lw;dctx.strokeRect(ox,oy,dst,dst);
+    dctx.strokeStyle='#3aa0ff';dctx.beginPath();dctx.moveTo(ox+dst/2,oy);dctx.lineTo(ox+dst/2,oy+dst);dctx.moveTo(ox,oy+dst/2);dctx.lineTo(ox+dst,oy+dst/2);dctx.stroke()}
+  if(!S.H)$('live').textContent='Toca no canto '+(S.corners.length+1)+' de 4 — na ponta das casas, não na moldura.';
   requestAnimationFrame(draw);
 }
 
@@ -397,12 +446,12 @@ function render(){
   if(!A){al.style.display='none'}
   else{al.style.display='block';
     if(A.kind==='cheat')al.innerHTML='<h2>Jogada inválida — '+who(A.side)+'</h2><p>'+A.why+' ('+mtxt(A.m)+')</p><p class="mute">Jogadas válidas: '+(A.fix.join(', ')||'nenhuma')+'. Repõe as peças e a página continua sozinha.</p><div class="row"><button id="aOk">Aceitar mesmo assim</button><button id="aX">Fechar</button></div>';
-    else if(A.kind==='odd')al.innerHTML='<h2>A câmara não reconhece esta posição</h2><p>Apareceram ou desapareceram peças sem uma jogada que o explique.</p><div class="row"><button id="aCam">Usar o que a câmara vê</button><button id="aEd">Corrigir à mão</button><button id="aX">Fechar</button></div>';
+    else if(A.kind==='odd')al.innerHTML='<h2>A câmara não reconhece esta posição</h2><p>Apareceram ou desapareceram peças sem uma jogada que o explique.</p><div class="row"><button id="aCam">Ignorar e continuar</button><button id="aEd">Corrigir à mão</button><button id="aX">Fechar</button></div>';
     else al.innerHTML='<h2>'+A.t+'</h2><p>'+A.p+'</p><div class="row"><button id="aX">Fechar</button></div>';
     const b=id=>al.querySelector('#'+id);
     b('aX')&&(b('aX').onclick=()=>{S.alert=null;render()});
     b('aOk')&&(b('aOk').onclick=()=>doMove(A.m,A.side));
-    b('aCam')&&(b('aCam').onclick=()=>useCamera(A.O));
+    b('aCam')&&(b('aCam').onclick=()=>{S.needRef=true;S.alert=null;render()});
     b('aEd')&&(b('aEd').onclick=()=>{S.alert=null;setMode('edit')});
   }
 }
@@ -411,7 +460,7 @@ $('board').addEventListener('click',e=>{
   const d=e.target.closest('[data-i]');if(!d)return;const i=+d.dataset.i;
   if((((i>>3)+(i&7))&1)!==S.P)return;
   if(S.mode==='edit'){const cyc=[0,1,2,-1,-2];if(!S.hist.length||S.moves[S.moves.length-1]?.txt!=='correção'){S.hist.push({b:S.b,turn:S.turn});S.moves.push({side:0,txt:'correção'})}
-    S.b=S.b.slice();S.b[i]=cyc[(cyc.indexOf(S.b[i])+1)%5];afterChange();return}
+    S.b=S.b.slice();S.b[i]=cyc[(cyc.indexOf(S.b[i])+1)%5];S.needRef=true;afterChange();return}
   const p=S.b[i];
   if(p&&Math.sign(p)===S.turn){S.sel=i===S.sel?-1:i;render();return}
   if(S.sel<0){if(p)alertMsg('Não é a vez dessa peça','Agora é a vez '+(S.turn===1?'tua':'do pai')+'.');return}
@@ -429,9 +478,11 @@ $('bUndo').onclick=undo;
 $('bMode').onclick=()=>setMode(S.mode==='move'?'edit':'move');
 $('bTurn').onclick=()=>{S.turn=-S.turn;afterChange()};
 $('bPause').onclick=()=>{S.paused=!S.paused;$('bPause').textContent=S.paused?'Retomar câmara':'Pausar câmara';$('live').textContent=S.paused?'Câmara em pausa.':'A ver o jogo.'};
-$('bCorners').onclick=()=>{S.corners=[];S.H=null;S.obs=null;$('s2').classList.remove('done')};
-$('bNew').onclick=()=>{if(S.camOn&&S.H){$('setup').style.display='';$('s3').classList.remove('done');S.cal=null;S.obs=null}newGame()};
+$('bCorners').onclick=()=>{S.corners=[];S.H=null;S.changed=null;$('s2').classList.remove('done')};
+$('bNew').onclick=()=>{newGame();S.needRef=true};
+$('sens').oninput=e=>{S.sens=+e.target.value};
 newGame();
+window.__dam={S,setH,afterChange};
 }
 </script>
 </body>
