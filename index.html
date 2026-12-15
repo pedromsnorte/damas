@@ -317,41 +317,74 @@ disp.addEventListener('pointermove',e=>{if(drag<0)return;const p=pt(e);
   const c=S.corners[drag];S.corners[drag]=[c[0]+(p[0]-dragPt[0])*.5,c[1]+(p[1]-dragPt[1])*.5];dragPt=p;computeH()});
 disp.addEventListener('pointerup',()=>{if(drag>=0){drag=-1;cornersChanged()}});
 
-/* ---------- seguimento dos cantos ---------- */
-const TR=10,SR=12;let tpl=null;
+/* ---------- seguimento do tabuleiro ----------
+   Segue dezenas de cruzamentos da grelha (não só os 4 cantos) e ajusta uma única perspetiva a todos.
+   Pontos tapados ou arrastados pela mão discordam dos outros e são ignorados. */
+const TP=6,SP=10;let pts=null,badTicks=0;
 function grab(g,PW,PH,x,y){
-  x=Math.round(x);y=Math.round(y);if(x<TR||y<TR||x>=PW-TR||y>=PH-TR)return null;
-  const n=2*TR+1,t=new Float32Array(n*n);let m=0;
-  for(let j=-TR,k=0;j<=TR;j++)for(let i=-TR;i<=TR;i++,k++){t[k]=g[(y+j)*PW+x+i];m+=t[k]}
+  x=Math.round(x);y=Math.round(y);if(x<TP||y<TP||x>=PW-TP||y>=PH-TP)return null;
+  const n=2*TP+1,t=new Float32Array(n*n);let m=0;
+  for(let j=-TP,k=0;j<=TP;j++)for(let i=-TP;i<=TP;i++,k++){t[k]=g[(y+j)*PW+x+i];m+=t[k]}
   m/=t.length;let v=0;for(let k=0;k<t.length;k++){t[k]-=m;v+=Math.abs(t[k])}
   return{t,v:v/t.length}}
+function sad(g,PW,PH,T,x,y){
+  if(x<TP||y<TP||x>=PW-TP||y>=PH-TP)return 1e9;
+  const n=2*TP+1;let m=0,c=0;
+  for(let j=-TP;j<=TP;j+=2)for(let i=-TP;i<=TP;i+=2){m+=g[(y+j)*PW+x+i];c++}m/=c;
+  let s=0;for(let j=-TP;j<=TP;j+=2){const row=(y+j)*PW+x,tr=(j+TP)*n+TP;for(let i=-TP;i<=TP;i+=2)s+=Math.abs(g[row+i]-m-T.t[tr+i])}
+  return s/c}
 function match(g,PW,PH,T,x0,y0){
-  const n=2*TR+1,W2=2*SR+1,E=new Float32Array(W2*W2).fill(1e9);let best=1e9,bi=-1;
-  const X0=Math.round(x0),Y0=Math.round(y0);
-  for(let dy=-SR;dy<=SR;dy++)for(let dx=-SR;dx<=SR;dx++){
-    const x=X0+dx,y=Y0+dy;if(x<TR||y<TR||x>=PW-TR||y>=PH-TR)continue;
-    let m=0,c=0;for(let j=-TR;j<=TR;j+=2)for(let i=-TR;i<=TR;i+=2){m+=g[(y+j)*PW+x+i];c++}m/=c;
-    let s=0;for(let j=-TR;j<=TR;j+=2){const row=(y+j)*PW+x,tr=(j+TR)*n+TR;for(let i=-TR;i<=TR;i+=2)s+=Math.abs(g[row+i]-m-T.t[tr+i])}
-    s/=c;const k=(dy+SR)*W2+dx+SR;E[k]=s;if(s<best){best=s;bi=k}}
-  if(bi<0)return null;
-  const bx=bi%W2,by=(bi/W2)|0;let ox=0,oy=0;
-  if(bx>0&&bx<W2-1){const l=E[bi-1],r=E[bi+1],d=l-2*best+r;if(d>0)ox=Math.max(-.5,Math.min(.5,(l-r)/(2*d)))}
-  if(by>0&&by<W2-1){const u=E[bi-W2],w=E[bi+W2],d=u-2*best+w;if(d>0)oy=Math.max(-.5,Math.min(.5,(u-w)/(2*d)))}
-  return{x:X0+bx-SR+ox,y:Y0+by-SR+oy,err:best}}
+  const X0=Math.round(x0),Y0=Math.round(y0);let best=1e9,bx=0,by=0;
+  for(let dy=-SP;dy<=SP;dy+=2)for(let dx=-SP;dx<=SP;dx+=2){const s=sad(g,PW,PH,T,X0+dx,Y0+dy);if(s<best){best=s;bx=dx;by=dy}}
+  const cx=bx,cy=by;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const s=sad(g,PW,PH,T,X0+cx+dx,Y0+cy+dy);if(s<best){best=s;bx=cx+dx;by=cy+dy}}
+  const x=X0+bx,y=Y0+by;let ox=0,oy=0;
+  const l=sad(g,PW,PH,T,x-1,y),r=sad(g,PW,PH,T,x+1,y),u=sad(g,PW,PH,T,x,y-1),w=sad(g,PW,PH,T,x,y+1);
+  let d=l-2*best+r;if(d>0&&l<1e8&&r<1e8)ox=Math.max(-.5,Math.min(.5,(l-r)/(2*d)));
+  d=u-2*best+w;if(d>0&&u<1e8&&w<1e8)oy=Math.max(-.5,Math.min(.5,(u-w)/(2*d)));
+  return{x:x+ox,y:y+oy,err:best}}
+function fitH(o){
+  /* mínimos quadrados para a perspetiva (8 incógnitas) */
+  const N=Array.from({length:8},()=>new Float64Array(8)),Bv=new Float64Array(8);
+  for(const p of o){const {u,v,x,y}=p;
+    for(const [row,rhs] of [[[u,v,1,0,0,0,-u*x,-v*x],x],[[0,0,0,u,v,1,-u*y,-v*y],y]])
+      for(let i=0;i<8;i++){Bv[i]+=row[i]*rhs;for(let j=0;j<8;j++)N[i][j]+=row[i]*row[j]}}
+  const A=N.map(r=>Array.from(r)),B=Array.from(Bv);
+  for(let i=0;i<8;i++){let p=i;for(let j=i+1;j<8;j++)if(Math.abs(A[j][i])>Math.abs(A[p][i]))p=j;
+    [A[i],A[p]]=[A[p],A[i]];[B[i],B[p]]=[B[p],B[i]];if(Math.abs(A[i][i])<1e-12)return null;
+    for(let j=i+1;j<8;j++){const f=A[j][i]/A[i][i];for(let k=i;k<8;k++)A[j][k]-=f*A[i][k];B[j]-=f*B[i]}}
+  const hh=new Array(8);for(let i=7;i>=0;i--){let s=B[i];for(let k=i+1;k<8;k++)s-=A[i][k]*hh[k];hh[i]=s/A[i][i]}
+  hh.push(1);return hh}
+function grabAll(g,PW,PH){
+  pts=[];
+  for(let v=0;v<=8;v++)for(let u=0;u<=8;u++){const [x,y]=proj(S.H,u,v);const T=grab(g,PW,PH,x*PW,y*PH);if(T&&T.v>5)pts.push({u,v,T})}
+}
 function track(g,PW,PH){
-  if(S.needTpl&&drag<0){tpl=S.corners.map(c=>grab(g,PW,PH,c[0]*PW,c[1]*PH));S.needTpl=false;S.lost=false;return}
-  if(!tpl||drag>=0)return;
-  const res=S.corners.map((c,k)=>tpl[k]?match(g,PW,PH,tpl[k],c[0]*PW,c[1]*PH):null);
-  const good=res.map((r,k)=>!!(r&&r.err<tpl[k].v*.6+4));
-  const ng=good.filter(Boolean).length;
-  if(ng<3){if(!S.lost){S.lost=true;render()}return}
-  if(S.lost){S.lost=false;render()}
-  let mdx=0,mdy=0;
-  res.forEach((r,k)=>{if(good[k]){mdx+=r.x/PW-S.corners[k][0];mdy+=r.y/PH-S.corners[k][1]}});mdx/=ng;mdy/=ng;
-  let moved=0;
-  const nc=S.corners.map((c,k)=>{const n=good[k]?[res[k].x/PW,res[k].y/PH]:[c[0]+mdx,c[1]+mdy];
-    const d=Math.hypot((n[0]-c[0])*PW,(n[1]-c[1])*PH);if(d<.35)return c;moved=Math.max(moved,d);return n});
-  if(moved){S.corners=nc;S.camMove+=moved;computeH()}
+  if(drag>=0||!S.H)return;
+  if(S.needTpl){grabAll(g,PW,PH);S.needTpl=false;badTicks=0;if(S.lost){S.lost=false;render()}return}
+  if(!pts||pts.length<8)return;
+  let o=[];
+  for(const p of pts){const [x,y]=proj(S.H,p.u,p.v);const r=match(g,PW,PH,p.T,x*PW,y*PH);
+    if(r.err<p.T.v*.6+3)o.push({u:p.u,v:p.v,x:r.x/PW,y:r.y/PH})}
+  const need=Math.max(8,Math.round(pts.length*.35));
+  let H2=null;
+  for(let it=0;it<3&&o.length>=need;it++){
+    H2=fitH(o);if(!H2)break;
+    const res=o.map(p=>{const [x,y]=proj(H2,p.u,p.v);return Math.hypot((x-p.x)*PW,(y-p.y)*PH)});
+    const med=res.slice().sort((a,b)=>a-b)[res.length>>1];
+    const lim=Math.max(1.2,med*2.5);
+    const keep=o.filter((p,k)=>res[k]<=lim);
+    if(keep.length===o.length)break;o=keep;
+  }
+  if(!H2||o.length<need){
+    /* demasiados pontos tapados: fica parado em vez de seguir a mão */
+    if(++badTicks>25&&!S.lost){S.lost=true;render()}
+    return}
+  badTicks=0;if(S.lost){S.lost=false;render()}
+  const nc=[[0,0],[8,0],[8,8],[0,8]].map(([u,v])=>proj(H2,u,v));
+  let moved=0;S.corners.forEach((c,k)=>{moved=Math.max(moved,Math.hypot((nc[k][0]-c[0])*PW,(nc[k][1]-c[1])*PH))});
+  if(moved<.3)return;
+  S.corners=nc;S.camMove+=moved;computeH();
 }
 
 /* ---------- leitura das casas ---------- */
@@ -391,6 +424,15 @@ function feats(d,PW,PH){
     const cm=col.map(x=>x/n),Lv=L.filter(x=>x!==null),lm=Lv.reduce((s,x)=>s+x,0)/n;
     const sd=Math.sqrt(Lv.reduce((s,x)=>s+(x-lm)**2,0)/n);
     F[i]={L,c:cm,f:[...cm,sd*2]}}
+  /* moldura: um braço tem de a atravessar para chegar às peças */
+  const bd=[],o=.12;
+  for(let k=0;k<8;k++)for(const [u,v] of [[k+.5,-o],[k+.5,8+o],[-o,k+.5],[8+o,k+.5]]){
+    const [x,y]=proj(S.H,u,v),[x2,y2]=proj(S.H,u+.3,v+.3);
+    const hb=Math.max(1,Math.round(Math.hypot((x2-x)*PW,(y2-y)*PH)*.19));
+    const px=Math.round(x*PW),py=Math.round(y*PH),x0=px-hb,y0=py-hb,x1=px+hb+1,y1=py+hb+1;
+    if(x0<0||y0<0||x1>PW||y1>PH){bd.push(null);continue}
+    const ar=(x1-x0)*(y1-y0);bd.push([box(II.r,PW,x0,y0,x1,y1)/ar,box(II.g,PW,x0,y0,x1,y1)/ar,box(II.b,PW,x0,y0,x1,y1)/ar])}
+  F.border=bd;
   return F}
 function diffF(a,b){
   if(!a||!b)return 0;let s=0,n=0;
@@ -410,7 +452,7 @@ function start(){
     const m=mean(A),d=mean(D),e=mean(E),sc=dist(m,e)+dist(d,e);if(!best||sc>best.sc)best={P,m,d,e,sc}}
   if(!best||best.sc<20){alertMsg('Não encontrei as peças','Os cantos têm de ficar na ponta das casas (onde acaba a última casa), não na moldura. Confirma também que a posição inicial está montada.');return}
   S.cal={m:best.m.slice(0,3),d:best.d.slice(0,3)};S.P=best.P;S.alert=null;
-  S.live='Pronto. A ver o jogo.';newGame();S.ref=F;S.needRef=false;S.camMove=0;
+  S.live='Pronto. A ver o jogo.';newGame();S.ref=F;S.bref=F.border;S.needRef=false;S.camMove=0;
 }
 
 function judge(ch,T){
@@ -456,15 +498,32 @@ function tick(){
   S.prevF=F;S.lastF=F;
   if(!S.cal){setLive('Monta a posição inicial e carrega em Começar.');return}
   const T=thrMin();
+  if(S.bref){const bd=[];F.border.forEach((c,k)=>{if(c&&S.bref[k])bd.push(dist(c,S.bref[k]))});
+    bd.sort((a,b)=>a-b);const bmax=bd[bd.length-1]||0,bmed=bd[bd.length>>1]||0;S.dbg.border=[+bmax.toFixed(1),+bmed.toFixed(1)];
+    const bth=Math.max(T*1.5,bmed*3+T*.5),bn=bd.filter(x=>x>bth).length;
+    if(bn>=2||bmax>T*3.5){
+      S.handTicks=(S.handTicks||0)+1;S.stab=0;S.buf=[];
+      /* algo ficou pousado na moldura (ex.: peças comidas): ao fim de uns segundos parado, aceita */
+      if(S.handTicks>STABLE*6&&motion<T*.5){S.bref=F.border;S.handTicks=0}
+      setLive('Mão no tabuleiro…');return}
+    S.handTicks=0;
+    if(motion<T*.9)S.bref=S.bref.map((c,k)=>c&&F.border[k]?c.map((x,j)=>x+(F.border[k][j]-x)*.1):F.border[k]);}
   if(motion>T*.9){S.stab=0;S.buf=[];S.changed=null;setLive('Movimento no tabuleiro…');return}
   S.stab++;(S.buf=S.buf||[]).push(F);if(S.buf.length>STABLE)S.buf.shift();
   if(S.stab<STABLE)return;
   const Fa=avgF(S.buf);
-  if(S.needRef){S.ref=Fa;S.needRef=false;S.camMove=0;S.changed=new Set();S.needTpl=true;setLive('Referência atualizada. A ver o jogo.');return}
+  if(S.needRef){S.ref=Fa;S.bref=F.border;S.needRef=false;S.camMove=0;S.changed=new Set();S.needTpl=true;S.live='A ver o jogo.';setLive(S.live);return}
   const ch=new Array(64).fill(0);
   for(let i=0;i<64;i++)if(playable(i))ch[i]=diffF(Fa[i],S.ref[i]);
   S.dbg.ch=Math.max(...ch).toFixed(1);
   S.changed=new Set();for(let i=0;i<64;i++)if(ch[i]>T)S.changed.add(i);
+  if(S.changed.size){
+    /* as peças só ficam nas casas escuras: se as claras também mudaram, é uma mão ou braço por cima */
+    const up=new Set();S.changed.forEach(i=>{const r=(i>>3)+upDir[1],c=(i&7)+upDir[0];if(r>=0&&r<8&&c>=0&&c<8)up.add(r*8+c)});
+    let light=0;for(let i=0;i<64;i++)if(!playable(i)&&!up.has(i)&&Fa[i]&&S.ref[i]&&diffF(Fa[i],S.ref[i])>T*1.2)light++;
+    S.dbg.light=light;
+    if(light>=1){S.stab=0;S.buf=[];S.pend=null;setLive('Mão no tabuleiro…');return}
+  }
   if(S.over)return;
   if(S.stab===STABLE){
     if(!S.changed.size){
@@ -473,7 +532,7 @@ function tick(){
       S.pend=null;S.camMove=0;
     }else{
       const j=judge(ch,T);S.pend=j;
-      if(j.type==='ok'){doMove(j.m,j.side,true);S.ref=Fa;S.pend=null;S.camMove=0}
+      if(j.type==='ok'){doMove(j.m,j.side,true);S.ref=Fa;S.bref=F.border;S.needTpl=true;S.pend=null;S.camMove=0}
       else if(j.type==='pending')S.live='Retira do tabuleiro as peças comidas.';
       else if(j.type==='unknown'&&S.changed.size>=5&&S.camMove>3){S.needRef=true;S.stab=0;S.pend=null;S.live='A reajustar à nova posição da câmara…'}
       else S.live='A confirmar a jogada…';
@@ -549,7 +608,7 @@ function renderHud(){
   on('hDel',()=>{S.corners.pop();cornersChanged()});
   on('hMe',()=>{S.first=1;render()});on('hDad',()=>{S.first=-1;render()});
   on('hGo',start);on('hUndo',undo);
-  on('hRe',()=>{S.corners=[];S.H=null;tpl=null;S.changed=null;S.lost=false;cornersChanged()});
+  on('hRe',()=>{S.corners=[];S.H=null;pts=null;S.changed=null;S.lost=false;cornersChanged()});
   on('hPause',()=>{S.paused=!S.paused;setLive(S.paused?'Câmara em pausa.':'A ver o jogo.');render()});
 }
 function render(){
