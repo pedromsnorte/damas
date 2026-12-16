@@ -35,7 +35,17 @@ body.game #game{display:block}
 #hudTop>*{pointer-events:auto}
 #hPct{font:800 36px/1 Archivo,sans-serif}
 #hMid{flex:1}
-#hTurn{font-size:14px;color:#dfe3ea}
+#hTurn{min-height:34px;padding:0 12px;border-radius:999px;background:rgba(23,26,33,.85);font-size:14px;color:#fff}
+#hTurn::after{content:"  ⇄";color:var(--acc)}
+#toast{position:absolute;top:calc(env(safe-area-inset-top) + 70px);left:50%;transform:translateX(-50%);background:#4cd08a;color:#04121f;padding:8px 16px;border-radius:999px;font:700 16px Archivo,sans-serif;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis;z-index:6}
+#toast.on{opacity:1}
+#pick{display:none;background:rgba(23,26,33,.92);border:1px solid #ffd24a;border-radius:12px;padding:10px;margin-bottom:8px}
+#pick.on{display:block}
+#pick b{display:block;margin-bottom:6px}
+#pick .chip{background:var(--acc);border-color:var(--acc);color:#04121f}
+#hBtns button{padding:0 8px;font-size:14px;flex:1 1 0;white-space:nowrap}
+#hBtns .seg{flex:2 1 auto}
+#pick .row button{min-height:40px;padding:0 10px;font-size:14px}
 #hBar{height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden;margin-top:5px}
 #hBar i{display:block;height:100%;width:50%;background:var(--acc)}
 #hBot{position:absolute;left:0;right:0;bottom:0;padding:28px 12px calc(env(safe-area-inset-bottom) + 10px);background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.8))}
@@ -47,8 +57,9 @@ body.game #alert{position:absolute;top:calc(env(safe-area-inset-top) + 66px);lef
 </style>
 <section id="game">
 <canvas id="disp"></canvas>
-<div id="hudTop"><div id="hPct">50%</div><div id="hMid"><div id="hTurn">Vez: —</div><div id="hBar"><i></i></div></div><button id="hMenu">Menu</button></div>
-<div id="hBot"><div id="hSug">—</div><div id="live">—</div><div class="row" id="hBtns"></div></div>
+<div id="hudTop"><div id="hPct">50%</div><div id="hMid"><button id="hTurn" aria-label="Trocar a vez">Vez: —</button><div id="hBar"><i></i></div></div><button id="hMenu">Menu</button></div>
+<div id="toast" role="status"></div>
+<div id="hBot"><div id="hSug">—</div><div id="live">—</div><div id="pick"></div><div class="row" id="hBtns"></div></div>
 </section>
 <video id="vid" playsinline muted autoplay style="display:none"></video>
 
@@ -113,9 +124,9 @@ body.game h1,body.game #setup{display:none}
 <div class="row">
 <button id="bUndo">Desfazer</button>
 <button id="bMode">Modo: mover</button>
-<button id="bTurn" style="display:none">Trocar vez</button>
 <button id="bNew">Novo jogo</button>
 </div>
+<div class="row" style="margin-top:12px"><button id="bSwap">Trocar vez</button><button id="bCheat">Detetor de batota: ligado</button><button id="bSound">Som: ligado</button></div>
 <div class="row" id="sensRow" style="display:none;margin-top:12px"><label for="sens" class="mute">Sensibilidade da câmara</label><input id="sens" type="range" min="1" max="10" value="5" style="flex:1"></div>
 <p class="mute">Modo mover: toca na peça e depois no destino. Modo editar: cada toque muda a casa (vazia → tua → tua dama → do pai → dama do pai). A percentagem é uma estimativa do motor, não uma probabilidade exata.</p>
 </section>
@@ -211,8 +222,8 @@ const $=id=>document.getElementById(id);
 const SRC=$('rules').textContent;
 const R=new Function(SRC+';return {gen,apply,occ,evaluate}')();
 const worker=new Worker(URL.createObjectURL(new Blob([SRC+$('eng').textContent],{type:'text/javascript'})));
-const COLS='abcdefgh',STABLE=6;
-const S={b:null,turn:1,first:1,P:0,hist:[],probs:[],moves:[],best:null,depth:0,sel:-1,mode:'move',corners:[],H:null,cal:null,alert:null,camOn:false,paused:false,over:null,reqId:0,stab:0,pend:null,live:'',ref:null,needRef:false,prevF:null,lastF:null,changed:null,sens:5,lost:false,camMove:0,needTpl:false};
+const COLS='abcdefgh',STABLE=4,CHEAT_T=STABLE*4,PICK_T=STABLE*3;
+const S={b:null,turn:1,first:1,P:0,hist:[],probs:[],moves:[],best:null,depth:0,sel:-1,mode:'move',corners:[],H:null,cal:null,alert:null,camOn:false,paused:false,over:null,reqId:0,stab:0,pend:null,live:'',ref:null,needRef:false,prevF:null,lastF:null,changed:null,sens:5,lost:false,camMove:0,needTpl:false,cheatOn:true,sound:true,pick:null,flash:null};
 
 function initial(P){const b=new Int8Array(64);for(let i=0;i<64;i++){const r=i>>3,c=i&7;if((r+c)%2!==P)continue;if(r<3)b[i]=1;else if(r>4)b[i]=-1}return b}
 const sq=i=>COLS[i&7]+((i>>3)+1);
@@ -220,7 +231,7 @@ const mtxt=m=>m.caps.length?m.path.map(sq).join('×'):sq(m.from)+'→'+sq(m.to);
 const who=s=>s===1?'Tu':'O pai';
 const playable=i=>(((i>>3)+(i&7))&1)===S.P;
 
-function newGame(){S.b=initial(S.P);S.turn=S.first;S.hist=[];S.probs=[];S.moves=[];S.alert=null;S.over=null;S.sel=-1;S.pend=null;afterChange()}
+function newGame(){S.b=initial(S.P);S.turn=S.first;S.hist=[];S.probs=[];S.moves=[];S.alert=null;S.pick=null;S.over=null;S.sel=-1;S.pend=null;afterChange()}
 function afterChange(){
   S.over=null;S.best=null;
   if(!R.gen(S.b,S.turn).length){S.over=S.turn===1?-1:1;S.probs[S.moves.length]=S.over===1?100:0;render();return}
@@ -231,15 +242,31 @@ worker.onmessage=e=>{const d=e.data;if(d.id!==S.reqId)return;
   S.probs[S.moves.length]=Math.abs(my)>9000?(my>0?99:1):Math.round(100/(1+Math.exp(-my/150)));
   render()};
 
-function doMove(m,side,cam){
-  if(!cam)S.needRef=true;
-  S.hist.push({b:S.b,turn:S.turn});
-  S.b=R.apply(S.b,m);S.moves.push({side,txt:mtxt(m)});S.turn=-side;S.alert=null;S.sel=-1;S.pend=null;
-  S.live=(side===1?'Jogaste ':'O pai jogou ')+mtxt(m);
-  if(navigator.vibrate&&side===-1)navigator.vibrate(60);
+function doMove(m,side){applySeq([{m,side}],true)}
+/* aplica uma ou mais jogadas; manual=true quando foi tocada no ecrã (a câmara tem de reler o tabuleiro) */
+function applySeq(seq,manual){
+  if(manual)S.needRef=true;
+  const b0=S.b;
+  for(const {m,side} of seq){S.hist.push({b:S.b,turn:S.turn});S.b=R.apply(S.b,m);S.moves.push({side,txt:mtxt(m)});S.turn=-side}
+  S.alert=null;S.pick=null;S.sel=-1;S.pend=null;
+  const txt=seqTxt(seq);S.live='Registado: '+txt;
+  if(!manual){feedback(diffSet(b0,S.b));toast('✓ '+txt)}
   afterChange();
 }
-function undo(){const h=S.hist.pop();if(!h)return;S.needRef=true;S.b=h.b;S.turn=h.turn;S.moves.pop();S.probs.length=S.moves.length;S.alert=null;S.sel=-1;S.live='Jogada desfeita. Repõe as peças no tabuleiro.';afterChange()}
+let actx=null;
+function feedback(sqs){
+  S.flash={sq:sqs,until:performance.now()+1500};
+  try{if(navigator.vibrate)navigator.vibrate(40)}catch(e){}
+  if(S.sound&&actx)try{const t=actx.currentTime,o=actx.createOscillator(),g=actx.createGain();
+    o.frequency.setValueAtTime(880,t);o.frequency.setValueAtTime(1320,t+.08);
+    g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.3,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+.2);
+    o.connect(g).connect(actx.destination);o.start(t);o.stop(t+.22)}catch(e){}
+}
+let toastT=0;
+function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),2500)}
+function undo(){const h=S.hist.pop();if(!h)return;S.needRef=true;S.b=h.b;S.turn=h.turn;S.moves.pop();S.probs.length=S.moves.length;S.alert=null;S.pick=null;S.sel=-1;S.live='Jogada desfeita. Repõe as peças como estavam.';toast('Jogada desfeita');afterChange()}
+function swapTurn(){S.turn=-S.turn;S.needRef=true;S.pick=null;S.alert=null;toast('Agora é a vez '+(S.turn===1?'tua':'do pai'));afterChange()}
+function showPick(top){S.pick={top};try{if(navigator.vibrate)navigator.vibrate([60,60,60])}catch(e){}render()}
 
 function reason(m,side){
   const legal=R.gen(S.b,side);const mx=legal.length?legal[0].caps.length:0;
@@ -248,10 +275,10 @@ function reason(m,side){
   if(Math.abs(S.b[m.from])===1){for(let k=1;k<m.path.length;k++){const dr=(m.path[k]>>3)-(m.path[k-1]>>3);if(dr*side<0)return 'Peça normal não pode andar nem comer para trás — só a dama.'}}
   return 'Jogada não permitida pelas regras.';
 }
-function raiseCheat(m,side,why){
+function raiseCheat(j){
   const legal=R.gen(S.b,S.turn);
-  S.alert={kind:'cheat',m,side,why,fix:legal.slice(0,6).map(mtxt)};
-  if(navigator.vibrate)navigator.vibrate([200,100,200]);render();
+  S.alert={kind:'cheat',j,side:j.seq[0].side,why:j.why,fix:legal.slice(0,5).map(mtxt)};
+  try{if(navigator.vibrate)navigator.vibrate([200,100,200])}catch(e){}render();
 }
 function alertMsg(t,p){S.alert={kind:'msg',t,p};render()}
 
@@ -261,6 +288,7 @@ const proc=document.createElement('canvas'),pctx=proc.getContext('2d',{willReadF
 let VW=0,VH=0,DW=0,DH=0,drag=-1,dragPt=null,upDir=[0,1];
 let view={x:0,y:0,w:1,h:1};
 async function startCam(){
+  try{actx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
   try{
     const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
     vid.srcObject=st;await vid.play();
@@ -269,7 +297,7 @@ async function startCam(){
     S.camOn=true;document.body.classList.add('game');$('game').appendChild($('alert'));$('sensRow').style.display='';
     sizeDisp();view=containView();
     try{await navigator.wakeLock.request('screen')}catch(e){}
-    requestAnimationFrame(draw);setInterval(tick,90);render();
+    requestAnimationFrame(draw);setInterval(tick,70);render();
   }catch(e){alertMsg('Não consegui abrir a câmara','A página tem de estar aberta num endereço https e tens de autorizar a câmara. ('+e.name+')')}
 }
 function sizeDisp(){const dpr=Math.min(window.devicePixelRatio||1,2);DW=disp.width=Math.round(disp.clientWidth*dpr);DH=disp.height=Math.round(disp.clientHeight*dpr)}
@@ -279,10 +307,11 @@ function boardView(){
   let x0=1,x1=0,y0=1,y1=0;S.corners.forEach(c=>{x0=Math.min(x0,c[0]);x1=Math.max(x1,c[0]);y0=Math.min(y0,c[1]);y1=Math.max(y1,c[1])});
   const da=DW/DH;let w=(x1-x0)*VW*1.25,h=(y1-y0)*VH*1.25;
   /* espaço para a barra de cima e de baixo */
-  h*=1.45;
+  h*=1.6;
   if(w/h<da)w=h*da;else h=w/da;
   const cv=containView();if(w/VW>cv.w){return cv}
-  const cx=(x0+x1)/2*VW,cy=(y0+y1)/2*VH;
+  /* o painel de baixo é mais alto que a barra de cima: sobe o tabuleiro no ecrã */
+  const cx=(x0+x1)/2*VW,cy=(y0+y1)/2*VH+h*.1;
   return{x:(cx-w/2)/VW,y:(cy-h/2)/VH,w:w/VW,h:h/VH};
 }
 const V=(x,y)=>[(x-view.x)/view.w*DW,(y-view.y)/view.h*DH];
@@ -357,15 +386,17 @@ function fitH(o){
   hh.push(1);return hh}
 function grabAll(g,PW,PH){
   pts=[];
-  for(let v=0;v<=8;v++)for(let u=0;u<=8;u++){const [x,y]=proj(S.H,u,v);const T=grab(g,PW,PH,x*PW,y*PH);if(T&&T.v>5)pts.push({u,v,T})}
+  for(let v=0;v<=8;v++)for(let u=0;u<=8;u++){const [x,y]=proj(S.H,u,v);const T=grab(g,PW,PH,x*PW,y*PH);
+    /* guarda a parte fracionária: o modelo é recortado em píxeis inteiros */
+    if(T&&T.v>5)pts.push({u,v,T,ox:x*PW-Math.round(x*PW),oy:y*PH-Math.round(y*PH)})}
 }
 function track(g,PW,PH){
   if(drag>=0||!S.H)return;
   if(S.needTpl){grabAll(g,PW,PH);S.needTpl=false;badTicks=0;if(S.lost){S.lost=false;render()}return}
   if(!pts||pts.length<8)return;
   let o=[];
-  for(const p of pts){const [x,y]=proj(S.H,p.u,p.v);const r=match(g,PW,PH,p.T,x*PW,y*PH);
-    if(r.err<p.T.v*.6+3)o.push({u:p.u,v:p.v,x:r.x/PW,y:r.y/PH})}
+  for(const p of pts){const [x,y]=proj(S.H,p.u,p.v);const r=match(g,PW,PH,p.T,x*PW-p.ox,y*PH-p.oy);
+    if(r.err<p.T.v*.6+3)o.push({u:p.u,v:p.v,x:(r.x+p.ox)/PW,y:(r.y+p.oy)/PH})}
   const need=Math.max(8,Math.round(pts.length*.35));
   let H2=null;
   for(let it=0;it<3&&o.length>=need;it++){
@@ -384,6 +415,7 @@ function track(g,PW,PH){
   const nc=[[0,0],[8,0],[8,8],[0,8]].map(([u,v])=>proj(H2,u,v));
   let moved=0;S.corners.forEach((c,k)=>{moved=Math.max(moved,Math.hypot((nc[k][0]-c[0])*PW,(nc[k][1]-c[1])*PH))});
   if(moved<.3)return;
+  S.trackMoved=moved;
   S.corners=nc;S.camMove+=moved;computeH();
 }
 
@@ -455,30 +487,42 @@ function start(){
   S.live='Pronto. A ver o jogo.';newGame();S.ref=F;S.bref=F.border;S.needRef=false;S.camMove=0;
 }
 
-function judge(ch,T){
-  const out=[];
-  const add=(m,kind,side)=>{
-    const M=new Set(kind==='pending'?[m.from,m.to]:[m.from,m.to,...m.caps]);
-    if(m.from===m.to&&kind!=='pending')M.delete(m.from);
-    let minIn=1e9,maxOut=0;
-    for(let i=0;i<64;i++){if(!playable(i))continue;if(M.has(i))minIn=Math.min(minIn,ch[i]);else maxOut=Math.max(maxOut,ch[i])}
-    if(minIn>T&&maxOut<Math.max(T,minIn*.55))out.push({m,kind,side,sc:minIn-maxOut,n:M.size});
-  };
+function diffSet(a,b){const M=[];for(let i=0;i<64;i++)if(a[i]!==b[i])M.push(i);return M}
+function seqTxt(seq){return seq.map(x=>(x.side===1?'Tu ':'Pai ')+mtxt(x.m)).join(' · ')}
+/* todas as explicações possíveis para o que mudou: até 3 jogadas seguidas (jogaste depressa),
+   jogadas com a vez trocada, jogadas inválidas e capturas sem retirar as peças */
+function candidates(){
+  const out=[],s0=S.turn,b0=S.b;let cap=0;
   const key=m=>m.from+'-'+m.to+':'+m.caps.slice().sort((a,b)=>a-b).join(',');
-  const legal=R.gen(S.b,S.turn),lk=new Set(legal.map(key));
-  legal.forEach(m=>add(m,'ok',S.turn));
-  legal.filter(m=>m.caps.length).forEach(m=>add(m,'pending',S.turn));
-  R.gen(S.b,S.turn,{relax:true}).filter(m=>!lk.has(key(m))).forEach(m=>add(m,'cheat',S.turn));
-  R.gen(S.b,-S.turn,{relax:true}).forEach(m=>add(m,'turn',-S.turn));
-  if(!out.length)return{type:'unknown'};
-  const rank={ok:3,pending:2,cheat:1,turn:0};
-  out.sort((a,b)=>b.n-a.n||b.sc-a.sc||rank[b.kind]-rank[a.kind]);
-  const j=out[0];
-  if(j.kind==='ok')return{type:'ok',m:j.m,side:j.side};
-  if(j.kind==='pending')return{type:'pending'};
-  if(j.kind==='cheat')return{type:'cheat',m:j.m,side:j.side,why:reason(j.m,j.side)};
-  return{type:'cheat',m:j.m,side:j.side,why:'Jogou fora da vez — era a vez '+(S.turn===1?'tua':'do pai')+'.'};
+  const walk=(b,s,seq,depth,kind)=>{
+    for(const m of R.gen(b,s)){if(++cap>9000)return;const nb=R.apply(b,m),ns=seq.concat({m,side:s});
+      out.push({seq:ns,b:nb,kind});if(depth>1)walk(nb,-s,ns,depth-1,kind)}};
+  walk(b0,s0,[],3,'ok');
+  walk(b0,-s0,[],2,'turn');
+  const lk=new Set(R.gen(b0,s0).map(key)),lo=new Set(R.gen(b0,-s0).map(key));
+  for(const m of R.gen(b0,s0,{relax:true}))if(!lk.has(key(m)))out.push({seq:[{m,side:s0}],b:R.apply(b0,m),kind:'cheat',why:reason(m,s0)});
+  for(const m of R.gen(b0,-s0,{relax:true}))if(!lo.has(key(m)))out.push({seq:[{m,side:-s0}],b:R.apply(b0,m),kind:'cheat',why:'Jogou fora da vez e '+reason(m,-s0).toLowerCase()});
+  for(const m of R.gen(b0,s0))if(m.caps.length)out.push({seq:[{m,side:s0}],b:null,M:[m.from,m.to],kind:'pending'});
+  for(const c of out)if(!c.M)c.M=diffSet(b0,c.b);
+  return out}
+function judge(ch,T){
+  const C=candidates();
+  for(const c of C){const M=new Set(c.M);let minIn=1e9,maxOut=0,soft=0;
+    for(let i=0;i<64;i++){if(!playable(i))continue;const v=ch[i];
+      if(M.has(i)){minIn=Math.min(minIn,v);soft+=Math.max(-1.5,Math.min(1,(v-.5*T)/T))}
+      else{maxOut=Math.max(maxOut,v);soft+=Math.max(-1.5,Math.min(0,(.5*T-v)/T))}}
+    c.soft=soft-.1*c.seq.length;c.ok=c.M.length>0&&minIn>T&&maxOut<Math.max(T,minIn*.55);c.sc=minIn-maxOut}
+  const rank={ok:3,pending:2,turn:1,cheat:0};
+  const good=C.filter(c=>c.ok).sort((a,b)=>a.seq.length-b.seq.length||rank[b.kind]-rank[a.kind]||b.sc-a.sc);
+  if(good.length){const j=good[0];
+    if(j.kind==='turn')j.why=j.seq.length===1?'Jogou fora da vez: era a vez '+(S.turn===1?'tua':'do pai')+'.':'A vez estava trocada.';
+    return j}
+  const seen=new Set(),top=[];
+  for(const c of C.filter(c=>c.kind!=='pending').sort((a,b)=>b.soft-a.soft)){
+    const k=c.b.join('');if(seen.has(k))continue;seen.add(k);top.push(c);if(top.length===3)break}
+  return{kind:'unknown',top}
 }
+function accept(j,Fa,F){applySeq(j.seq);S.ref=Fa;S.bref=F.border;S.needTpl=true;S.camMove=0;S.pend=null}
 function setLive(t){if($('live').textContent!==t)$('live').textContent=t}
 function tick(){
   if(!S.camOn||S.paused||!vid.videoWidth)return;
@@ -492,55 +536,72 @@ function tick(){
   if(!S.H)return;
   if(S.lost){S.stab=0;setLive('Perdi o tabuleiro de vista. Aponta outra vez ou toca em Realinhar.');return}
   const F=feats(d,PW,PH);
-  const mv=[];
-  for(let i=0;i<64;i++)if(playable(i))mv.push(S.prevF?diffF(F[i],S.prevF[i]):99);
-  mv.sort((a,b)=>b-a);const motion=mv[1];S.dbg={motion:+motion.toFixed(1)};
+  const T=thrMin();
+  /* estabilidade: a câmara no geral (mediana) e só as casas que mudaram (não o tabuleiro todo) */
+  const gm=[],fds=new Float32Array(64);let local=0;
+  for(let i=0;i<64;i++){if(!playable(i))continue;const fd=S.prevF?diffF(F[i],S.prevF[i]):99;gm.push(fd);fds[i]=fd;
+    if(S.ref&&S.ref[i]&&diffF(F[i],S.ref[i])>T*.7)local=Math.max(local,fd)}
+  gm.sort((a,b)=>a-b);const global=gm[gm.length>>1];
+  S.dbg={global:+global.toFixed(1),local:+local.toFixed(1)};
   S.prevF=F;S.lastF=F;
   if(!S.cal){setLive('Monta a posição inicial e carrega em Começar.');return}
-  const T=thrMin();
-  if(S.bref){const bd=[];F.border.forEach((c,k)=>{if(c&&S.bref[k])bd.push(dist(c,S.bref[k]))});
+  const moving=global>T*.45||local>T*.9;
+  /* enquanto o seguimento ainda está a ajustar a grelha, a moldura não serve para detetar a mão */
+  if(S.trackMoved>.3){S.camQuiet=0;S.trackMoved=0}else S.camQuiet=(S.camQuiet||0)+1;
+  if(S.bref&&S.camQuiet<4)S.bref=F.border;
+  else if(S.bref){const bd=[];F.border.forEach((c,k)=>{if(c&&S.bref[k])bd.push(dist(c,S.bref[k]))});
     bd.sort((a,b)=>a-b);const bmax=bd[bd.length-1]||0,bmed=bd[bd.length>>1]||0;S.dbg.border=[+bmax.toFixed(1),+bmed.toFixed(1)];
     const bth=Math.max(T*1.5,bmed*3+T*.5),bn=bd.filter(x=>x>bth).length;
     if(bn>=2||bmax>T*3.5){
       S.handTicks=(S.handTicks||0)+1;S.stab=0;S.buf=[];
       /* algo ficou pousado na moldura (ex.: peças comidas): ao fim de uns segundos parado, aceita */
-      if(S.handTicks>STABLE*6&&motion<T*.5){S.bref=F.border;S.handTicks=0}
+      if(S.handTicks>40&&global<T*.3){S.bref=F.border;S.handTicks=0}
       setLive('Mão no tabuleiro…');return}
     S.handTicks=0;
-    if(motion<T*.9)S.bref=S.bref.map((c,k)=>c&&F.border[k]?c.map((x,j)=>x+(F.border[k][j]-x)*.1):F.border[k]);}
-  if(motion>T*.9){S.stab=0;S.buf=[];S.changed=null;setLive('Movimento no tabuleiro…');return}
+    if(!moving)S.bref=S.bref.map((c,k)=>c&&F.border[k]?c.map((x,j)=>x+(F.border[k][j]-x)*.1):F.border[k]);}
+  if(moving){S.stab=0;S.buf=[];setLive(global>T*.45?'Câmara a mexer…':'Movimento no tabuleiro…');return}
+  /* tremor de cada casa (aprendido com a câmara parada ou a tremer): casas que tremem mais precisam de mais mudança */
+  if(!S.jit)S.jit=new Float32Array(64);
+  if(S.prevF)for(let i=0;i<64;i++)if(playable(i))S.jit[i]+=(Math.min(fds[i],T)-S.jit[i])*.08;
   S.stab++;(S.buf=S.buf||[]).push(F);if(S.buf.length>STABLE)S.buf.shift();
   if(S.stab<STABLE)return;
   const Fa=avgF(S.buf);
-  if(S.needRef){S.ref=Fa;S.bref=F.border;S.needRef=false;S.camMove=0;S.changed=new Set();S.needTpl=true;S.live='A ver o jogo.';setLive(S.live);return}
+  if(S.needRef){S.ref=Fa;S.bref=F.border;S.needRef=false;S.camMove=0;S.changed=new Set();S.needTpl=true;S.pend=null;S.live='A ver o jogo.';setLive(S.live);return}
   const ch=new Array(64).fill(0);
-  for(let i=0;i<64;i++)if(playable(i))ch[i]=diffF(Fa[i],S.ref[i]);
-  S.dbg.ch=Math.max(...ch).toFixed(1);
+  for(let i=0;i<64;i++)if(playable(i)){const th=Math.max(T,T*.6+2.5*S.jit[i]);ch[i]=diffF(Fa[i],S.ref[i])*T/th}
+  S.dbg.ch=+Math.max(...ch).toFixed(1);
   S.changed=new Set();for(let i=0;i<64;i++)if(ch[i]>T)S.changed.add(i);
   if(S.changed.size){
     /* as peças só ficam nas casas escuras: se as claras também mudaram, é uma mão ou braço por cima */
     const up=new Set();S.changed.forEach(i=>{const r=(i>>3)+upDir[1],c=(i&7)+upDir[0];if(r>=0&&r<8&&c>=0&&c<8)up.add(r*8+c)});
     let light=0;for(let i=0;i<64;i++)if(!playable(i)&&!up.has(i)&&Fa[i]&&S.ref[i]&&diffF(Fa[i],S.ref[i])>T*1.2)light++;
     S.dbg.light=light;
-    if(light>=1){S.stab=0;S.buf=[];S.pend=null;setLive('Mão no tabuleiro…');return}
+    if(light>=1){S.stab=0;S.buf=[];setLive('Mão no tabuleiro…');return}
   }
   if(S.over)return;
   if(S.stab===STABLE){
     if(!S.changed.size){
       for(let i=0;i<64;i++)if(Fa[i]&&S.ref[i])S.ref[i]=blend(S.ref[i],Fa[i],.2);
-      if(S.alert&&S.alert.kind!=='msg'){S.alert=null;S.live='Tabuleiro reposto. Continua.';render()}
+      if(S.alert&&S.alert.kind==='cheat'||S.pick){S.alert=null;S.pick=null;S.live='Tabuleiro reposto. Continua.';render()}
       S.pend=null;S.camMove=0;
     }else{
-      const j=judge(ch,T);S.pend=j;
-      if(j.type==='ok'){doMove(j.m,j.side,true);S.ref=Fa;S.bref=F.border;S.needTpl=true;S.pend=null;S.camMove=0}
-      else if(j.type==='pending')S.live='Retira do tabuleiro as peças comidas.';
-      else if(j.type==='unknown'&&S.changed.size>=5&&S.camMove>3){S.needRef=true;S.stab=0;S.pend=null;S.live='A reajustar à nova posição da câmara…'}
-      else S.live='A confirmar a jogada…';
+      const j=judge(ch,T);S.pend=j;S.pendKey=[...S.changed].join(',');
+      if(j.kind==='ok')accept(j,Fa,F);
+      else if(j.kind==='pending')S.live='Retira do tabuleiro as peças comidas.';
+      else if((j.kind==='cheat'||j.kind==='turn')&&!S.cheatOn)accept(j,Fa,F);
+      else if(j.kind==='turn'&&j.seq.length>1){accept(j,Fa,F);toast('✓ '+seqTxt(j.seq)+' (vez corrigida)')}
+      else if(j.kind==='unknown'&&S.changed.size>=5&&S.camMove>3){S.needRef=true;S.stab=0;S.pend=null;S.live='A reajustar à nova posição da câmara…'}
+      else S.live='A confirmar…';
     }
-  }else if(S.pend&&((S.pend.type==='cheat'&&S.stab===STABLE*3)||(S.pend.type==='unknown'&&S.stab===STABLE*5))){
-    const j=S.pend;S.pend=null;
-    if(j.type==='cheat')raiseCheat(j.m,j.side,j.why);
-    else{S.alert={kind:'odd'};if(navigator.vibrate)navigator.vibrate(150);render()}
+  }else if(S.pend){
+    const j=S.pend,key=[...S.changed].join(',');
+    /* só pergunta ou acusa se a mesma mudança se mantiver; se variar, volta a avaliar */
+    if(key!==S.pendKey){S.stab=STABLE-1;S.pend=null;return}
+    if((j.kind==='cheat'||j.kind==='turn')&&S.stab===CHEAT_T){
+      S.pend=null;
+      /* se a câmara mexeu muito, pode ser erro de leitura: pergunta em vez de acusar */
+      if(S.camMove>3)showPick([j]);else raiseCheat(j);
+    }else if(j.kind==='unknown'&&S.stab===PICK_T){S.pend=null;showPick(j.top)}
   }
   setLive(S.live||'A ver o jogo.');
 }
@@ -565,7 +626,11 @@ function draw(){
     dctx.stroke();
     if(S.cal)for(let i=0;i<64;i++){if(!playable(i))continue;const p=S.b[i];const [x,y]=P((i&7)+.5,(i>>3)+.5);
       if(p){dctx.beginPath();dctx.arc(x,y,lw*(Math.abs(p)===2?4.5:3),0,7);dctx.fillStyle=p>0?'#3aa0ff':'#ff4d4d';dctx.fill()}
-      if(S.changed&&S.changed.has(i)){dctx.beginPath();dctx.arc(x,y,lw*8,0,7);dctx.strokeStyle='#ffd24a';dctx.lineWidth=lw*1.5;dctx.stroke()}}
+      if(S.changed&&S.changed.has(i)&&!S.pick){dctx.beginPath();dctx.arc(x,y,lw*8,0,7);dctx.strokeStyle='#ffd24a';dctx.lineWidth=lw*1.5;dctx.stroke()}}
+    if(S.flash&&performance.now()<S.flash.until){const a=(S.flash.until-performance.now())/1500;
+      for(const i of S.flash.sq){const [x,y]=P((i&7)+.5,(i>>3)+.5);dctx.beginPath();dctx.arc(x,y,lw*10,0,7);dctx.fillStyle='rgba(76,208,138,'+(.55*a)+')';dctx.fill()}}
+    if(S.pick&&S.pick.sel!=null){const c=S.pick.top[S.pick.sel];
+      for(const i of c.M){const [x,y]=P((i&7)+.5,(i>>3)+.5);dctx.beginPath();dctx.arc(x,y,lw*9,0,7);dctx.strokeStyle='#ffd24a';dctx.lineWidth=lw*2;dctx.stroke()}}
     if(S.best&&S.turn===1&&!S.over&&S.cal){
       const pts=S.best.path.map(i=>P((i&7)+.5,(i>>3)+.5));
       dctx.strokeStyle='#3aa0ff';dctx.lineWidth=lw*3;dctx.lineCap='round';dctx.lineJoin='round';
@@ -597,18 +662,18 @@ function renderHud(){
   const p=S.probs[S.moves.length];
   if(p!=null){$('hPct').textContent=p+'%';$('hBar').firstChild.style.width=p+'%'}
   $('hTurn').textContent=S.over?'Fim do jogo':'Vez: '+(S.turn===1?'tua':'do pai');
-  $('hSug').textContent=phase==='corners'?'Marca os cantos':phase==='start'?'Posição inicial':S.over?(S.over===1?'Ganhaste!':'O pai ganhou.'):S.turn===1?(S.best?'Joga '+mtxt(S.best):'A pensar…'):'À espera do pai';
+  $('hSug').textContent=phase==='corners'?'Marca os cantos':phase==='start'?'Posição inicial':S.pick?'Qual foi a jogada?':S.over?(S.over===1?'Ganhaste!':'O pai ganhou.'):S.turn===1?(S.best?'Joga '+mtxt(S.best):'A pensar…'):'À espera do pai';
   const key=phase+'|'+S.paused+'|'+S.first+'|'+S.corners.length;
   if(key===hudPhase)return;hudPhase=key;
   const B=$('hBtns');
   if(phase==='corners')B.innerHTML=S.corners.length?'<button id="hDel">Apagar último canto</button>':'';
   else if(phase==='start')B.innerHTML='<span class="seg"><button id="hMe" class="'+(S.first===1?'on':'')+'">Começo eu</button><button id="hDad" class="'+(S.first===-1?'on':'')+'">Começa o pai</button></span><button class="pri" id="hGo">Começar</button><button id="hRe">Realinhar</button>';
-  else B.innerHTML='<button id="hUndo">Desfazer</button><button id="hRe">Realinhar</button><button id="hPause">'+(S.paused?'Retomar':'Pausar')+'</button>';
+  else B.innerHTML='<button id="hUndo">Desfazer</button><button id="hFix">Corrigir</button><button id="hRe">Realinhar</button><button id="hPause">'+(S.paused?'Retomar':'Pausar')+'</button>';
   const on=(id,f)=>{const el=$(id);if(el)el.onclick=f};
   on('hDel',()=>{S.corners.pop();cornersChanged()});
   on('hMe',()=>{S.first=1;render()});on('hDad',()=>{S.first=-1;render()});
-  on('hGo',start);on('hUndo',undo);
-  on('hRe',()=>{S.corners=[];S.H=null;pts=null;S.changed=null;S.lost=false;cornersChanged()});
+  on('hGo',start);on('hUndo',undo);on('hFix',openFix);
+  on('hRe',()=>{S.corners=[];S.H=null;pts=null;S.changed=null;S.lost=false;S.jit=null;cornersChanged()});
   on('hPause',()=>{S.paused=!S.paused;setLive(S.paused?'Câmara em pausa.':'A ver o jogo.');render()});
 }
 function render(){
@@ -637,18 +702,29 @@ function render(){
   const al=$('alert'),A=S.alert;
   if(!A){al.style.display='none'}
   else{al.style.display='block';
-    if(A.kind==='cheat')al.innerHTML='<h2>Jogada inválida — '+who(A.side)+'</h2><p>'+A.why+' ('+mtxt(A.m)+')</p><p class="mute">Jogadas válidas: '+(A.fix.join(', ')||'nenhuma')+'. Repõe as peças e a página continua sozinha.</p><div class="row"><button id="aOk">Aceitar mesmo assim</button><button id="aX">Fechar</button></div>';
+    if(A.kind==='cheat')al.innerHTML='<h2>Jogada inválida — '+who(A.side)+'</h2><p>'+A.why+' ('+seqTxt(A.j.seq)+')</p><p class="mute">Válidas agora: '+(A.fix.join(', ')||'nenhuma')+'. Se repuseres as peças, continua sozinho.</p><div class="row"><button id="aOk">Aceitar e continuar</button><button id="aOff">Desligar detetor</button><button id="aX">Fechar</button></div>';
     else if(A.kind==='odd')al.innerHTML='<h2>Não percebi esta jogada</h2><p>Mudaram casas sem uma jogada que o explique.</p><div class="row"><button id="aCam">Ignorar e continuar</button><button id="aEd">Corrigir à mão</button><button id="aX">Fechar</button></div>';
     else al.innerHTML='<h2>'+A.t+'</h2><p>'+A.p+'</p><div class="row"><button id="aX">Fechar</button></div>';
     const b=id=>al.querySelector('#'+id);
     b('aX')&&(b('aX').onclick=()=>{S.alert=null;render()});
-    b('aOk')&&(b('aOk').onclick=()=>doMove(A.m,A.side));
+    b('aOk')&&(b('aOk').onclick=()=>{S.needRef=true;applySeq(A.j.seq)});
+    b('aOff')&&(b('aOff').onclick=()=>{S.cheatOn=false;S.needRef=true;applySeq(A.j.seq);toast('Detetor de batota desligado')});
     b('aCam')&&(b('aCam').onclick=()=>{S.needRef=true;S.alert=null;render()});
-    b('aEd')&&(b('aEd').onclick=()=>{S.alert=null;setMode('edit');document.body.classList.add('sheet')});
+    b('aEd')&&(b('aEd').onclick=()=>{S.alert=null;openFix()});
   }
+  const pk=$('pick');
+  if(S.pick){pk.classList.add('on');
+    pk.innerHTML='<b>Não tenho a certeza. Toca na jogada certa:</b><div class="row">'+S.pick.top.map((c,k)=>'<button class="chip" data-k="'+k+'">'+seqTxt(c.seq)+(c.kind==='cheat'?' (inválida)':'')+'</button>').join('')+'<button id="pNone">Nada mudou</button><button id="pFix">Corrigir à mão</button></div>';
+    pk.querySelectorAll('.chip').forEach(el=>el.onclick=()=>{const c=S.pick.top[+el.dataset.k];S.needRef=true;applySeq(c.seq)});
+    $('pNone').onclick=()=>{S.pick=null;S.needRef=true;toast('Ok, nada mudou');render()};
+    $('pFix').onclick=()=>{S.pick=null;openFix()};
+  }else{pk.classList.remove('on');pk.innerHTML=''}
+  $('bCheat').textContent='Detetor de batota: '+(S.cheatOn?'ligado':'desligado');
+  $('bSound').textContent='Som: '+(S.sound?'ligado':'desligado');
   if(S.camOn)renderHud();
 }
-function setMode(m){S.mode=m;S.sel=-1;$('bMode').textContent='Modo: '+(m==='move'?'mover':'editar');$('bTurn').style.display=m==='edit'?'':'none';render()}
+function setMode(m){S.mode=m;S.sel=-1;$('bMode').textContent='Modo: '+(m==='move'?'mover':'editar');render()}
+function openFix(){setMode('edit');document.body.classList.add('sheet')}
 $('board').addEventListener('click',e=>{
   const d=e.target.closest('[data-i]');if(!d)return;const i=+d.dataset.i;
   if(!playable(i))return;
@@ -661,18 +737,22 @@ $('board').addEventListener('click',e=>{
   const lg=R.gen(S.b,S.turn).filter(m=>m.from===from&&m.to===i);
   if(lg.length){doMove(lg[0],S.turn);return}
   const rl=R.gen(S.b,S.turn,{relax:true}).filter(m=>m.from===from&&m.to===i);
-  if(rl.length)raiseCheat(rl[0],S.turn,reason(rl[0],S.turn));else render();
+  if(rl.length){const j={seq:[{m:rl[0],side:S.turn}],why:reason(rl[0],S.turn),kind:'cheat'};if(S.cheatOn)raiseCheat(j);else applySeq(j.seq,true)}else render();
 });
 $('bCam').onclick=startCam;
 $('hMenu').onclick=()=>document.body.classList.add('sheet');
 $('bClose').onclick=()=>document.body.classList.remove('sheet');
 $('bUndo').onclick=undo;
 $('bMode').onclick=()=>setMode(S.mode==='move'?'edit':'move');
-$('bTurn').onclick=()=>{S.turn=-S.turn;afterChange()};
+$('bSwap').onclick=swapTurn;
+$('hTurn').onclick=swapTurn;
+$('bCheat').onclick=()=>{S.cheatOn=!S.cheatOn;if(!S.cheatOn&&S.alert&&S.alert.kind==='cheat')S.alert=null;render()};
+$('bSound').onclick=()=>{S.sound=!S.sound;render()};
+$('bClose').addEventListener('click',()=>{if(S.mode==='edit')setMode('move')});
 $('bNew').onclick=()=>{newGame();S.needRef=true};
 $('sens').oninput=e=>{S.sens=+e.target.value};
 newGame();
-window.__dam={S,computeH,afterChange};
+window.__dam={S,computeH,afterChange,judge,candidates,applySeq};
 }
 </script>
 </body>
